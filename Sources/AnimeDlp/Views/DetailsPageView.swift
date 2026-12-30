@@ -258,36 +258,40 @@ struct DetailsPageView: View {
         }
     }
 
-    @ViewBuilder
     private func headerActionButtons(_ d: AnimeDetailsDTO) -> some View {
-        if let shikiURLStr = d.shikimoriUrl, let shikiURL = URL(string: shikiURLStr) {
-            Link(destination: shikiURL) {
-                HStack(spacing: 5) {
-                    Image(systemName: "globe")
-                    Text("Shikimori")
-                        .lineLimit(1)
+        HStack(alignment: .center, spacing: 10) {
+            if let shikiURLStr = d.shikimoriUrl, let shikiURL = URL(string: shikiURLStr) {
+                Link(destination: shikiURL) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "globe")
+                        Text("Shikimori")
+                            .lineLimit(1)
+                    }
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(themeManager.colors.primaryText)
+                    .padding(.horizontal, 14)
+                    .frame(height: 38)
                 }
-                .font(.callout.weight(.medium))
-                .foregroundStyle(themeManager.colors.primaryText)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+                .fixedSize(horizontal: true, vertical: false)
+                .buttonStyle(.plain)
+                .contentShape(.capsule)
+                .glassEffect(themeManager.interactiveGlass, in: .capsule)
+                .help("Открыть на Shikimori (\(shikiURLStr))")
             }
-            .fixedSize(horizontal: true, vertical: false)
-            .buttonStyle(.plain)
-            .glassEffect(themeManager.interactiveGlass, in: .capsule)
-            .help("Открыть на Shikimori (\(shikiURLStr))")
-        }
 
-        Button {
-            toggleFavorite(d)
-        } label: {
-            Image(systemName: isFavorite ? "star.fill" : "star")
-                .font(.title3)
-                .foregroundStyle(isFavorite ? Color.yellow : themeManager.colors.primaryText)
-                .frame(width: 32, height: 32)
+            Button {
+                toggleFavorite(d)
+            } label: {
+                Image(systemName: isFavorite ? "star.fill" : "star")
+                    .font(.title3)
+                    .foregroundStyle(isFavorite ? Color.yellow : themeManager.colors.primaryText)
+                    .frame(width: 38, height: 38)
+            }
+            .buttonStyle(.plain)
+            .contentShape(.circle)
+            .glassEffect(themeManager.interactiveGlass, in: .circle)
+            .help(isFavorite ? "Убрать из избранного" : "Добавить в избранное")
         }
-        .buttonStyle(.glass)
-        .help(isFavorite ? "Убрать из избранного" : "Добавить в избранное")
     }
 
     private var relatedSection: some View {
@@ -320,10 +324,6 @@ struct DetailsPageView: View {
                 .foregroundStyle(themeManager.colors.primaryText)
 
             HStack {
-                Text("Вариант озвучки")
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(themeManager.colors.primaryText)
-                Spacer()
                 if d.translations.isEmpty {
                     Text("Нет доступных озвучек")
                         .foregroundStyle(themeManager.colors.secondaryText)
@@ -343,8 +343,8 @@ struct DetailsPageView: View {
                         }
                     }
                     .labelsHidden()
-                    .fixedSize()
                 }
+                Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)

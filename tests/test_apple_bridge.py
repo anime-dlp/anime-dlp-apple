@@ -91,6 +91,32 @@ class AppleBridgeTests(unittest.TestCase):
         self.assertEqual(res["settings"]["palette"], "catppuccin")
         self.assertEqual(res["settings"]["theme"], "dark")
 
+    def test_movie_watched_moves_from_in_progress_to_watched(self):
+        movie_item = {
+            "title": "Полнометражный фильм",
+            "shikimori_id": "88888",
+            "year": 2024,
+            "type": "anime",
+            "episodes_count": 1,
+            "material_data": {"anime_kind": "movie", "episodes_total": 1},
+        }
+        raw_json = json.dumps(movie_item, ensure_ascii=False)
+        self.assertTrue(macos_bridge.toggle_favorite(raw_json))
+
+        # Partially watched movie -> "Начато"
+        macos_bridge.save_watch_position("88888", 0, 120.0, 5400.0, 0)
+        grouped_in_progress = json.loads(macos_bridge.get_favorites_grouped())
+        self.assertEqual(grouped_in_progress["groups"][0]["status"], "Начато")
+        self.assertFalse(grouped_in_progress["groups"][0]["items"][0]["is_fully_watched"])
+
+        # Finished movie (episode 0, series_count 0) -> "Просмотрено" + green badge
+        macos_bridge.mark_episode_watched("88888", 0, 0)
+        grouped_watched = json.loads(macos_bridge.get_favorites_grouped())
+        self.assertEqual(len(grouped_watched["groups"]), 1)
+        self.assertEqual(grouped_watched["groups"][0]["status"], "Просмотрено")
+        self.assertEqual(grouped_watched["groups"][0]["items"][0]["watch_status"], "Просмотрено")
+        self.assertTrue(grouped_watched["groups"][0]["items"][0]["is_fully_watched"])
+
 
 if __name__ == "__main__":
     unittest.main()
