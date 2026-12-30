@@ -1,6 +1,9 @@
 import Combine
 import Foundation
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 enum HomeTab: String, CaseIterable, Identifiable {
     case catalog = "catalog"
@@ -46,6 +49,8 @@ final class AppState: ObservableObject {
     @Published var favoritesGeneration: Int = 0
     /// Increments when watch history changes (player progress / completion / backup import).
     @Published var watchHistoryGeneration: Int = 0
+    /// Cached set of favorite shikimori_ids for reactive O(1) lookup in cards & context menus.
+    @Published private(set) var favoriteIds: Set<String> = []
 
     @Published var settings: SettingsDTO
     @Published var downloadDir: String
@@ -53,7 +58,10 @@ final class AppState: ObservableObject {
     let metadata: AppMetadataDTO
     let themeManager: ThemeManager
 
+    var onStartPlayback: ((AnimeItem, TranslationOptionDTO, Int, Int) -> Void)?
+
     private var toastTask: Task<Void, Never>?
+    private var quickActionTask: Task<Void, Never>?
 
     init(metadata: AppMetadataDTO, initialSettings: SettingsDTO, themeManager: ThemeManager, cliDownloadDir: String? = nil) {
         self.metadata = metadata
@@ -74,6 +82,7 @@ final class AppState: ObservableObject {
         }
         #endif
         themeManager.sync(from: initialSettings)
+        self.favoriteIds = Set(PythonBridge.shared.getFavoriteIdsSync())
     }
 
     var isOnPlayerPage: Bool {
@@ -115,6 +124,16 @@ final class AppState: ObservableObject {
         }
     }
 
+    func hideToast() {
+        toastTask?.cancel()
+        toastTask = nil
+        if toastMessage != nil {
+            withAnimation(.easeOut(duration: 0.18)) {
+                toastMessage = nil
+            }
+        }
+    }
+
     func triggerRefreshAll() {
         guard !isRefreshing else { return }
         isRefreshing = true
@@ -138,6 +157,155 @@ final class AppState: ObservableObject {
 
     func notifyFavoritesChanged() {
         favoritesGeneration &+= 1
+        refreshFavoriteIds()
+    }
+
+    func isFavorite(_ shikimoriId: String?) -> Bool {
+        guard let sid = shikimoriId?.trimmingCharacters(in: .whitespacesAndNewlines), !sid.isEmpty else {
+            return false
+        }
+        return favoriteIds.contains(sid)
+    }
+
+    func refreshFavoriteIds() {
+        Task {
+            let ids = await PythonBridge.shared.getFavoriteIds()
+            self.favoriteIds = Set(ids)
+        }
+    }
+
+    func toggleFavorite(_ item: AnimeItem) {
+        guard let sid = item.shikimoriId?.trimmingCharacters(in: .whitespacesAndNewlines), !sid.isEmpty else {
+            showToast("У этого аниме нет shikimori_id")
+            return
+        }
+        Task {
+            do {
+                let fav = try await PythonBridge.shared.toggleFavorite(rawItemJson: item.rawItemJson)
+                if fav {
+                    favoriteIds.insert(sid)
+                } else {
+                    favoriteIds.remove(sid)
+                }
+                favoritesGeneration &+= 1
+                showToast(fav ? "Добавлено в избранное" : "Удалено из избранного")
+            } catch {
+                showToast("Ошибка избранного: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func quickWatch(_ item: AnimeItem) {
+        guard let sid = item.shikimoriId, !sid.isEmpty else {
+            showToast("У этого аниме нет shikimori_id, просмотр невозможен")
+            return
+        }
+        quickActionTask?.cancel()
+        showToast("Подготовка просмотра…", durationSeconds: 10)
+        quickActionTask = Task {
+            do {
+                let details = try await PythonBridge.shared.loadAnimeDetails(rawItemJson: item.rawItemJson)
+                guard !Task.isCancelled else { return }
+                guard let translation = details.preferredTranslation else {
+                    showToast("Нет доступных озвучек")
+                    return
+                }
+                let ep = details.resumeEpisode(for: translation)
+                let enriched = details.toEnrichedAnimeItem(fallback: item)
+                hideToast()
+                Task {
+                    await PythonBridge.shared.saveSelectedTranslation(
+                        shikimoriId: details.shikimoriId,
+                        translationRawJson: translation.rawJson
+                    )
+                }
+                onStartPlayback?(enriched, translation, details.seriesCount, ep)
+            } catch is CancellationError {
+                return
+            } catch {
+                showToast("Не удалось открыть просмотр: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func quickDownloadAll(_ item: AnimeItem) {
+        guard let sid = item.shikimoriId, !sid.isEmpty else {
+            showToast("У этого аниме нет shikimori_id, скачивание невозможно")
+            return
+        }
+        quickActionTask?.cancel()
+        showToast("Подготовка скачивания…", durationSeconds: 10)
+        quickActionTask = Task {
+            do {
+                let details = try await PythonBridge.shared.loadAnimeDetails(rawItemJson: item.rawItemJson)
+                guard !Task.isCancelled else { return }
+                guard let translation = details.preferredTranslation else {
+                    showToast("Нет доступных озвучек")
+                    return
+                }
+                let episodes = details.allDownloadEpisodes(for: translation)
+                guard !episodes.isEmpty else {
+                    showToast("Нет доступных серий для скачивания")
+                    return
+                }
+                let enriched = details.toEnrichedAnimeItem(fallback: item)
+                hideToast()
+                Task {
+                    await PythonBridge.shared.saveSelectedTranslation(
+                        shikimoriId: details.shikimoriId,
+                        translationRawJson: translation.rawJson
+                    )
+                }
+                startDownloadFlow(item: enriched, translation: translation, episodes: episodes)
+            } catch is CancellationError {
+                return
+            } catch {
+                showToast("Не удалось начать скачивание: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func startDownloadFlow(item: AnimeItem, translation: TranslationOptionDTO, episodes: [Int]) {
+        #if os(macOS)
+        if !settings.askDownloadFolder {
+            push(
+                .download(
+                    item: item,
+                    translationId: translation.id,
+                    episodes: episodes,
+                    downloadDir: downloadDir
+                )
+            )
+            return
+        }
+
+        let panel = NSOpenPanel()
+        panel.title = "Выберите папку для скачивания"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: downloadDir)
+        if panel.runModal() == .OK, let folderURL = panel.url {
+            push(
+                .download(
+                    item: item,
+                    translationId: translation.id,
+                    episodes: episodes,
+                    downloadDir: folderURL.path
+                )
+            )
+        }
+        #else
+        push(
+            .download(
+                item: item,
+                translationId: translation.id,
+                episodes: episodes,
+                downloadDir: downloadDir
+            )
+        )
+        #endif
     }
 
     // MARK: - Settings Mutations
@@ -197,5 +365,6 @@ final class AppState: ObservableObject {
         themeManager.sync(from: imported)
         favoritesGeneration &+= 1
         watchHistoryGeneration &+= 1
+        refreshFavoriteIds()
     }
 }

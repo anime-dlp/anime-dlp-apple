@@ -62,6 +62,7 @@ struct DetailsPageView: View {
     @State private var details: AnimeDetailsDTO?
     @State private var isLoading: Bool = true
     @State private var posterImage: PlatformImage?
+    @State private var isPosterViewerPresented: Bool = false
     @State private var relatedItems: [RelatedAnimeDTO] = []
     @State private var selectedTranslationIdx: Int = 0
     @State private var checkedEpisodes: Set<Int> = []
@@ -124,6 +125,16 @@ struct DetailsPageView: View {
         .onChange(of: appState.watchHistoryGeneration) { _, _ in
             Task { await refreshWatchStateOnly() }
         }
+        .onChange(of: appState.favoritesGeneration) { _, _ in
+            if let sid = details?.shikimoriId ?? initialItem.shikimoriId {
+                isFavorite = appState.isFavorite(sid)
+            }
+        }
+        .posterViewer(
+            isPresented: $isPosterViewerPresented,
+            image: posterImage,
+            title: details?.title ?? initialItem.title
+        )
     }
 
     // MARK: - Sections
@@ -156,27 +167,37 @@ struct DetailsPageView: View {
     }
 
     private func posterView(width: CGFloat, height: CGFloat) -> some View {
-        Group {
-            if let img = posterImage {
-                Image(platformImage: img)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-            } else {
-                ZStack {
-                    themeManager.colors.cardBackground
-                    Image(systemName: "film")
-                        .font(.system(size: 40, weight: .light))
-                        .foregroundStyle(themeManager.colors.secondaryText.opacity(0.5))
+        Button {
+            if posterImage != nil {
+                isPosterViewerPresented = true
+            }
+        } label: {
+            Group {
+                if let img = posterImage {
+                    Image(platformImage: img)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                } else {
+                    ZStack {
+                        themeManager.colors.cardBackground
+                        Image(systemName: "film")
+                            .font(.system(size: 40, weight: .light))
+                            .foregroundStyle(themeManager.colors.secondaryText.opacity(0.5))
+                    }
                 }
             }
+            .frame(width: width, height: height)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.22), radius: 12, y: 6)
         }
-        .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.22), radius: 12, y: 6)
+        .buttonStyle(.plain)
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .disabled(posterImage == nil)
+        .help(posterImage == nil ? "" : "Открыть постер на весь экран")
     }
 
     private func headerMetadataColumn(_ d: AnimeDetailsDTO, compact: Bool) -> some View {
@@ -258,36 +279,51 @@ struct DetailsPageView: View {
         }
     }
 
-    @ViewBuilder
     private func headerActionButtons(_ d: AnimeDetailsDTO) -> some View {
-        if let shikiURLStr = d.shikimoriUrl, let shikiURL = URL(string: shikiURLStr) {
-            Link(destination: shikiURL) {
-                HStack(spacing: 5) {
-                    Image(systemName: "globe")
-                    Text("Shikimori")
-                        .lineLimit(1)
+        HStack(alignment: .center, spacing: 10) {
+            if let shikiURLStr = d.shikimoriUrl, let shikiURL = URL(string: shikiURLStr) {
+                Link(destination: shikiURL) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "globe")
+                        Text("Shikimori")
+                            .lineLimit(1)
+                    }
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(themeManager.colors.primaryText)
+                    .padding(.horizontal, 14)
+                    .frame(height: 38)
                 }
-                .font(.callout.weight(.medium))
-                .foregroundStyle(themeManager.colors.primaryText)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-            }
-            .fixedSize(horizontal: true, vertical: false)
-            .buttonStyle(.plain)
-            .glassEffect(themeManager.interactiveGlass, in: .capsule)
-            .help("Открыть на Shikimori (\(shikiURLStr))")
-        }
+                .fixedSize(horizontal: true, vertical: false)
+                .buttonStyle(.plain)
+                .contentShape(.capsule)
+                .glassEffect(themeManager.interactiveGlass, in: .capsule)
+                .help("Открыть на Shikimori (\(shikiURLStr))")
 
-        Button {
-            toggleFavorite(d)
-        } label: {
-            Image(systemName: isFavorite ? "star.fill" : "star")
-                .font(.title3)
-                .foregroundStyle(isFavorite ? Color.yellow : themeManager.colors.primaryText)
-                .frame(width: 32, height: 32)
+                ShareLink(item: shikiURL, subject: Text(d.title), message: Text(d.title)) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(themeManager.colors.primaryText)
+                        .frame(width: 38, height: 38)
+                }
+                .buttonStyle(.plain)
+                .contentShape(.circle)
+                .glassEffect(themeManager.interactiveGlass, in: .circle)
+                .help("Поделиться ссылкой на Shikimori")
+            }
+
+            Button {
+                toggleFavorite(d)
+            } label: {
+                Image(systemName: isFavorite ? "star.fill" : "star")
+                    .font(.title3)
+                    .foregroundStyle(isFavorite ? Color.yellow : themeManager.colors.primaryText)
+                    .frame(width: 38, height: 38)
+            }
+            .buttonStyle(.plain)
+            .contentShape(.circle)
+            .glassEffect(themeManager.interactiveGlass, in: .circle)
+            .help(isFavorite ? "Убрать из избранного" : "Добавить в избранное")
         }
-        .buttonStyle(.glass)
-        .help(isFavorite ? "Убрать из избранного" : "Добавить в избранное")
     }
 
     private var relatedSection: some View {
@@ -563,32 +599,17 @@ struct DetailsPageView: View {
     // MARK: - Logic
 
     private func currentTranslation(_ d: AnimeDetailsDTO) -> TranslationOptionDTO? {
-        guard !d.translations.isEmpty,
-              selectedTranslationIdx >= 0,
-              selectedTranslationIdx < d.translations.count else {
-            return nil
-        }
-        return d.translations[selectedTranslationIdx]
+        d.translation(at: selectedTranslationIdx)
     }
 
     private func activeEpisodeRange(_ d: AnimeDetailsDTO) -> ClosedRange<Int> {
-        guard !d.isMovie, d.seriesCount > 0 else { return 0...0 }
-        if let t = currentTranslation(d) {
-            let first = max(1, min(t.firstEpisode, d.seriesCount))
-            let last = max(first, min(t.lastEpisode, d.seriesCount))
-            return first...last
-        }
-        return 1...d.seriesCount
+        d.activeEpisodeRange(for: currentTranslation(d))
     }
 
     private func nextPlayEpisode(_ d: AnimeDetailsDTO) -> Int {
-        if d.isMovie { return 0 }
-        let range = activeEpisodeRange(d)
-        let watched = watchState.watchedSet
-        for ep in range where !watched.contains(ep) {
-            return ep
-        }
-        return range.lowerBound
+        var copy = d
+        copy.watchState = watchState
+        return copy.resumeEpisode(for: currentTranslation(d))
     }
 
     private func onTranslationChanged(_ d: AnimeDetailsDTO) {
@@ -628,18 +649,9 @@ struct DetailsPageView: View {
                 translationRawJson: t.rawJson
             )
         }
-        let enrichedItem = AnimeItem(
-            id: d.shikimoriId,
-            shikimoriId: d.shikimoriId,
-            title: d.title,
-            titleOrig: d.titleOrig,
-            year: initialItem.year,
-            typeLabel: initialItem.typeLabel,
-            posterUrl: d.posterUrl,
-            isFullyWatched: watchState.isFullyWatched,
-            watchStatus: initialItem.watchStatus,
-            rawItemJson: d.rawItemJson
-        )
+        var enrichedDetails = d
+        enrichedDetails.watchState = watchState
+        let enrichedItem = enrichedDetails.toEnrichedAnimeItem(fallback: initialItem)
         onStartPlayback(enrichedItem, t, d.seriesCount, episode)
     }
 
@@ -666,59 +678,10 @@ struct DetailsPageView: View {
             )
         }
 
-        let enrichedItem = AnimeItem(
-            id: d.shikimoriId,
-            shikimoriId: d.shikimoriId,
-            title: d.title,
-            titleOrig: d.titleOrig,
-            year: initialItem.year,
-            typeLabel: initialItem.typeLabel,
-            posterUrl: d.posterUrl,
-            isFullyWatched: watchState.isFullyWatched,
-            watchStatus: initialItem.watchStatus,
-            rawItemJson: d.rawItemJson
-        )
-
-        #if os(macOS)
-        if !appState.settings.askDownloadFolder {
-            appState.push(
-                .download(
-                    item: enrichedItem,
-                    translationId: t.id,
-                    episodes: eps,
-                    downloadDir: appState.downloadDir
-                )
-            )
-            return
-        }
-
-        let panel = NSOpenPanel()
-        panel.title = "Выберите папку для скачивания"
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = URL(fileURLWithPath: appState.downloadDir)
-        if panel.runModal() == .OK, let folderURL = panel.url {
-            appState.push(
-                .download(
-                    item: enrichedItem,
-                    translationId: t.id,
-                    episodes: eps,
-                    downloadDir: folderURL.path
-                )
-            )
-        }
-        #else
-        appState.push(
-            .download(
-                item: enrichedItem,
-                translationId: t.id,
-                episodes: eps,
-                downloadDir: appState.downloadDir
-            )
-        )
-        #endif
+        var enrichedDetails = d
+        enrichedDetails.watchState = watchState
+        let enrichedItem = enrichedDetails.toEnrichedAnimeItem(fallback: initialItem)
+        appState.startDownloadFlow(item: enrichedItem, translation: t, episodes: eps)
     }
 
     private func loadAll() async {

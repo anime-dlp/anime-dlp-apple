@@ -49,6 +49,7 @@ struct AnimeItem: Codable, Hashable, Identifiable {
     let year: Int?
     let typeLabel: String
     let posterUrl: String?
+    let shikimoriUrl: String?
     var isFullyWatched: Bool
     var watchStatus: String
     let rawItemJson: String
@@ -61,9 +62,51 @@ struct AnimeItem: Codable, Hashable, Identifiable {
         case year
         case typeLabel = "type_label"
         case posterUrl = "poster_url"
+        case shikimoriUrl = "shikimori_url"
         case isFullyWatched = "is_fully_watched"
         case watchStatus = "watch_status"
         case rawItemJson = "raw_item_json"
+    }
+
+    init(
+        id: String,
+        shikimoriId: String?,
+        title: String,
+        titleOrig: String?,
+        year: Int?,
+        typeLabel: String,
+        posterUrl: String?,
+        shikimoriUrl: String? = nil,
+        isFullyWatched: Bool,
+        watchStatus: String,
+        rawItemJson: String
+    ) {
+        self.id = id
+        self.shikimoriId = shikimoriId
+        self.title = title
+        self.titleOrig = titleOrig
+        self.year = year
+        self.typeLabel = typeLabel
+        self.posterUrl = posterUrl
+        self.shikimoriUrl = shikimoriUrl
+        self.isFullyWatched = isFullyWatched
+        self.watchStatus = watchStatus
+        self.rawItemJson = rawItemJson
+    }
+
+    var resolvedShikimoriURL: URL? {
+        if let shikimoriUrl, !shikimoriUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let url = URL(string: shikimoriUrl.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            return url
+        }
+        if let shikimoriId {
+            let trimmed = shikimoriId.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                let slug = trimmed.hasPrefix("z") ? trimmed : "z\(trimmed)"
+                return URL(string: "https://shikimori.one/animes/\(slug)")
+            }
+        }
+        return nil
     }
 
     var searchSubtitle: String {
@@ -194,6 +237,63 @@ struct AnimeDetailsDTO: Codable {
         case selectedTranslationIndex = "selected_translation_index"
         case watchState = "watch_state"
         case rawItemJson = "raw_item_json"
+    }
+
+    var preferredTranslation: TranslationOptionDTO? {
+        translation(at: selectedTranslationIndex) ?? translations.first
+    }
+
+    func translation(at index: Int) -> TranslationOptionDTO? {
+        guard !translations.isEmpty, index >= 0, index < translations.count else {
+            return nil
+        }
+        return translations[index]
+    }
+
+    func activeEpisodeRange(for translation: TranslationOptionDTO?) -> ClosedRange<Int> {
+        guard !isMovie, seriesCount > 0 else { return 0...0 }
+        if let t = translation {
+            let first = max(1, min(t.firstEpisode, seriesCount))
+            let last = max(first, min(t.lastEpisode, seriesCount))
+            return first...last
+        }
+        return 1...seriesCount
+    }
+
+    func resumeEpisode(for translation: TranslationOptionDTO?) -> Int {
+        if isMovie || seriesCount <= 0 { return 0 }
+        let range = activeEpisodeRange(for: translation)
+        let watched = watchState.watchedSet
+        if let pausedEp = range.first(where: {
+            !watched.contains($0) && (watchState.positions[String($0)] ?? 0) >= 1.0
+        }) {
+            return pausedEp
+        }
+        if let nextUnwatched = range.first(where: { !watched.contains($0) }) {
+            return nextUnwatched
+        }
+        return range.lowerBound
+    }
+
+    func allDownloadEpisodes(for translation: TranslationOptionDTO?) -> [Int] {
+        if isMovie || seriesCount <= 0 { return [0] }
+        return Array(activeEpisodeRange(for: translation))
+    }
+
+    func toEnrichedAnimeItem(fallback: AnimeItem) -> AnimeItem {
+        AnimeItem(
+            id: shikimoriId,
+            shikimoriId: shikimoriId,
+            title: title,
+            titleOrig: titleOrig,
+            year: fallback.year,
+            typeLabel: fallback.typeLabel,
+            posterUrl: posterUrl,
+            shikimoriUrl: shikimoriUrl ?? fallback.shikimoriUrl,
+            isFullyWatched: watchState.isFullyWatched,
+            watchStatus: fallback.watchStatus,
+            rawItemJson: rawItemJson
+        )
     }
 }
 

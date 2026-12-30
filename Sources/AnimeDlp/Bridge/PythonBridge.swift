@@ -544,6 +544,22 @@ final class PythonBridge: @unchecked Sendable {
         }) ?? false
     }
 
+    func getFavoriteIdsSync() -> [String] {
+        (try? withGIL { bridge in
+            let res = try bridge.get_favorite_ids.throwing.dynamicallyCall(withArguments: [])
+            return try self.decodeJSON([String].self, from: res)
+        }) ?? []
+    }
+
+    func getFavoriteIds() async -> [String] {
+        (try? await runAsync(qos: .utility) {
+            try self.withGIL { bridge in
+                let res = try bridge.get_favorite_ids.throwing.dynamicallyCall(withArguments: [])
+                return try self.decodeJSON([String].self, from: res)
+            }
+        }) ?? []
+    }
+
     func toggleFavorite(rawItemJson: String) async throws -> Bool {
         try await runAsync {
             try self.withGIL { bridge in

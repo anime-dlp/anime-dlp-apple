@@ -219,6 +219,7 @@ private struct SearchResultRowView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .animeContextMenu(item: item)
         .onHover { isHovered = $0 }
     }
 }

@@ -175,6 +175,16 @@ struct MainWindowView: View {
         }
         .onAppear {
             themeManager.updateSystemColorScheme(systemColorScheme)
+            appState.onStartPlayback = { [weak playerSession, weak appState] playItem, tr, sc, ep in
+                guard let playerSession, let appState else { return }
+                playerSession.open(
+                    item: playItem,
+                    translation: tr,
+                    seriesCount: sc,
+                    episode: ep,
+                    appState: appState
+                )
+            }
             HandoffManager.shared.registerIncomingHandler { activity in
                 if activity.activityType == HandoffActivityType.watch {
                     handleContinueWatchActivity(activity)
