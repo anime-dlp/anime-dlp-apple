@@ -104,6 +104,17 @@ def init_runtime(is_bundled: bool = False) -> str:
         )
 
 
+def _resolve_watch_status(item: dict) -> str:
+    """Определяет категорию просмотра, согласованную с is_fully_watched (включая фильмы)."""
+    from anime_dlp.core import watch_history
+
+    sid = item.get("shikimori_id")
+    sid_str = str(sid) if sid is not None and str(sid).strip() else None
+    if sid_str and watch_history.is_fully_watched(sid_str):
+        return watch_history.STATUS_WATCHED
+    return watch_history.get_watch_status(item)
+
+
 def _serialize_item(item: dict, idx: int = 0) -> dict:
     from anime_dlp.core import watch_history
     from anime_dlp.core.anime_info import extract_anime_info
@@ -132,7 +143,7 @@ def _serialize_item(item: dict, idx: int = 0) -> dict:
         "type_label": anime_type,
         "poster_url": info.poster_url,
         "is_fully_watched": watch_history.is_fully_watched(sid_str),
-        "watch_status": watch_history.get_watch_status(item),
+        "watch_status": _resolve_watch_status(item),
         "raw_item_json": json.dumps(item, ensure_ascii=False),
     }
 
@@ -194,7 +205,7 @@ def get_favorites_grouped() -> str:
         watch_history.STATUS_NOT_STARTED: [],
     }
     for i, item in enumerate(items):
-        status = watch_history.get_watch_status(item)
+        status = _resolve_watch_status(item)
         grouped.setdefault(status, []).append(_serialize_item(item, i))
 
     groups = []
