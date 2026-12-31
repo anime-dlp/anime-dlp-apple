@@ -160,11 +160,11 @@ private final class ContextMenuNSView: NSView {
             let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
             menuItem.image = img.withSymbolConfiguration(config) ?? img
         }
-        #if compiler(>=6.2)
-        if #available(macOS 27.0, *) {
-            menuItem.preferredImageVisibility = .visible
+        let visibilitySelector = NSSelectorFromString("setPreferredImageVisibility:")
+        if menuItem.responds(to: visibilitySelector) {
+            // NSMenuItemImageVisibilityVisible = 1 on macOS 27+; checked dynamically so Xcode 26 SDKs still compile.
+            menuItem.setValue(1, forKey: "preferredImageVisibility")
         }
-        #endif
         return menuItem
     }
 
