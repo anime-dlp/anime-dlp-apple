@@ -6,6 +6,9 @@ struct MainWindowView: View {
     @ObservedObject var playerSession: PlayerSession
 
     @Environment(\.colorScheme) private var systemColorScheme
+    #if os(iOS)
+    @State private var topSafeAreaInset: CGFloat = 0
+    #endif
 
     var body: some View {
         ZStack {
@@ -208,11 +211,60 @@ struct MainWindowView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(themeManager.colors.viewBackground.ignoresSafeArea())
             #if os(iOS)
+            .scrollEdgeEffectHidden(true, for: .top)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.safeAreaInsets.top
+            } action: { newTop in
+                if newTop > 0 {
+                    topSafeAreaInset = newTop
+                }
+            }
+            .overlay(alignment: .top) {
+                iosTopBarScrim
+            }
             .navigationTitle("")
             .toolbarTitleDisplayMode(.inline)
             .toolbar { rootToolbarContent }
             #endif
     }
+
+    #if os(iOS)
+    @ViewBuilder
+    private var iosTopBarScrim: some View {
+        if topSafeAreaInset > 0 {
+            let scrimHeight = topSafeAreaInset + 18
+            ZStack(alignment: .top) {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black, location: 0.0),
+                                .init(color: .black.opacity(0.88), location: 0.65),
+                                .init(color: .clear, location: 1.0),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+
+                LinearGradient(
+                    stops: [
+                        .init(color: themeManager.colors.windowBackground.opacity(0.92), location: 0.0),
+                        .init(color: themeManager.colors.windowBackground.opacity(0.65), location: 0.68),
+                        .init(color: themeManager.colors.windowBackground.opacity(0.0), location: 1.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+            .frame(height: scrimHeight)
+            .frame(maxWidth: .infinity)
+            .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
+        }
+    }
+    #endif
 
     @ToolbarContentBuilder
     private var rootToolbarContent: some ToolbarContent {
