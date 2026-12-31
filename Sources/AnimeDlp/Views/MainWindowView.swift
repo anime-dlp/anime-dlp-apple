@@ -6,19 +6,6 @@ struct MainWindowView: View {
     @ObservedObject var playerSession: PlayerSession
 
     @Environment(\.colorScheme) private var systemColorScheme
-    #if os(iOS)
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    #endif
-
-    @Namespace private var tabGlassNamespace
-
-    private var isCompactWidth: Bool {
-        #if os(iOS)
-        return horizontalSizeClass == .compact
-        #else
-        return false
-        #endif
-    }
 
     var body: some View {
         ZStack {
@@ -27,13 +14,6 @@ struct MainWindowView: View {
 
             NavigationStack(path: $appState.navigationPath) {
                 homeTabsContent
-                    .safeAreaInset(edge: .bottom, spacing: 0) {
-                        if isCompactWidth {
-                            compactBottomTabBar
-                                .padding(.horizontal, 12)
-                                .padding(.bottom, 8)
-                        }
-                    }
                     .navigationTitle("")
                     .toolbarTitleDisplayMode(.inline)
                     .toolbar {
@@ -68,12 +48,6 @@ struct MainWindowView: View {
                             }
                         }
                         #endif
-
-                        if !isCompactWidth {
-                            ToolbarItem(placement: .principal) {
-                                liquidGlassTabSwitcher
-                            }
-                        }
 
                         ToolbarItem(placement: .primaryAction) {
                             HStack(spacing: 8) {
@@ -266,100 +240,42 @@ struct MainWindowView: View {
         appState.navigationPath = [.details(item)]
     }
 
-    private var compactBottomTabBar: some View {
-        GlassEffectContainer(spacing: 4) {
-            HStack(spacing: 4) {
-                ForEach(HomeTab.allCases) { tab in
-                    let isSelected = (appState.selectedTab == tab)
-                    Button {
-                        withAnimation(.snappy(duration: 0.22)) {
-                            appState.selectedTab = tab
-                        }
-                    } label: {
-                        VStack(spacing: 3) {
-                            Image(systemName: tab.systemImage)
-                                .font(.system(size: 16, weight: .semibold))
-                            Text(tab.title)
-                                .font(.caption2.weight(isSelected ? .semibold : .regular))
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .foregroundStyle(
-                            isSelected ? themeManager.colors.accent : themeManager.colors.primaryText.opacity(0.85)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .glassEffect(themeManager.barGlass, in: .capsule)
-        }
-    }
-
-    /// Keeps all 4 tabs mounted in memory like GTK's Adw.ViewStack so scroll positions and search input persist.
     private var homeTabsContent: some View {
-        ZStack {
-            themeManager.colors.viewBackground
-                .ignoresSafeArea()
-
-            CatalogTabView()
-                .opacity(appState.selectedTab == .catalog ? 1 : 0)
-                .allowsHitTesting(appState.selectedTab == .catalog)
-
-            CategoriesTabView()
-                .opacity(appState.selectedTab == .categories ? 1 : 0)
-                .allowsHitTesting(appState.selectedTab == .categories)
-
-            FavoritesTabView()
-                .opacity(appState.selectedTab == .favorites ? 1 : 0)
-                .allowsHitTesting(appState.selectedTab == .favorites)
-
-            SearchTabView()
-                .opacity(appState.selectedTab == .search ? 1 : 0)
-                .allowsHitTesting(appState.selectedTab == .search)
-                .disabled(appState.selectedTab != .search)
-                .accessibilityHidden(appState.selectedTab != .search)
-        }
-    }
-
-    /// Centered 4-tab switcher in the window HeaderBar styled with Liquid Glass (matching GTK Adw.ViewSwitcherTitle).
-    private var liquidGlassTabSwitcher: some View {
-        GlassEffectContainer(spacing: 4) {
-            HStack(spacing: 2) {
-                ForEach(HomeTab.allCases) { tab in
-                    let isSelected = (appState.selectedTab == tab)
-                    Button {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-                            appState.selectedTab = tab
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: tab.systemImage)
-                                .font(.callout.weight(isSelected ? .semibold : .regular))
-                            Text(tab.title)
-                                .font(.callout.weight(isSelected ? .semibold : .medium))
-                        }
-                        .foregroundStyle(
-                            isSelected ? themeManager.colors.accent : themeManager.colors.primaryText
-                        )
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background {
-                            if isSelected {
-                                Capsule()
-                                    .fill(themeManager.colors.accent.opacity(0.16))
-                                    .matchedGeometryEffect(id: "active-tab-pill", in: tabGlassNamespace)
-                            }
-                        }
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
+        TabView(selection: $appState.selectedTab) {
+            ForEach(HomeTab.allCases) { tab in
+                Tab(tab.title, systemImage: tab.systemImage, value: tab) {
+                    tabContent(for: tab)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(themeManager.colors.viewBackground.ignoresSafeArea())
                 }
             }
-            .padding(3)
-            .glassEffect(themeManager.barGlass, in: .capsule)
         }
+        .tabViewStyle(.tabBarOnly)
+        .adaptiveTabBarMinimize()
+    }
+
+    @ViewBuilder
+    private func tabContent(for tab: HomeTab) -> some View {
+        switch tab {
+        case .catalog:
+            CatalogTabView()
+        case .categories:
+            CategoriesTabView()
+        case .favorites:
+            FavoritesTabView()
+        case .search:
+            SearchTabView()
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func adaptiveTabBarMinimize() -> some View {
+        #if os(iOS)
+        self.tabBarMinimizeBehavior(.onScrollDown)
+        #else
+        self
+        #endif
     }
 }
