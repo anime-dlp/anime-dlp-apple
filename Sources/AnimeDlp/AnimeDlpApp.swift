@@ -53,6 +53,7 @@ struct AnimeDlpApp: App {
 
     init() {
         #if os(iOS)
+        UINavigationBar.appearance().prefersLargeTitles = false
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .moviePlayback, options: [])

@@ -78,9 +78,11 @@ struct DetailsPageView: View {
     var body: some View {
         Group {
             if isLoading {
-                ProgressView("Загрузка информации…")
-                    .controlSize(.large)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ScrollView {
+                    ProgressView("Загрузка информации…")
+                        .controlSize(.large)
+                        .containerRelativeFrame([.horizontal, .vertical])
+                }
             } else if let details {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {

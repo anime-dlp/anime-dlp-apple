@@ -326,51 +326,46 @@ private extension View {
 #if os(iOS)
 private struct IOSTopBarScrimModifier: ViewModifier {
     let windowBackground: Color
-    @State private var topSafeAreaInset: CGFloat = 0
 
     func body(content: Content) -> some View {
         content
             .scrollEdgeEffectHidden(true, for: .top)
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.safeAreaInsets.top
-            } action: { newTop in
-                if newTop > 0 {
-                    topSafeAreaInset = newTop
-                }
-            }
             .overlay(alignment: .top) {
-                if topSafeAreaInset > 0 {
-                    let scrimHeight = topSafeAreaInset + 18
-                    ZStack(alignment: .top) {
-                        Rectangle()
-                            .fill(.ultraThinMaterial)
-                            .mask(
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: .black, location: 0.0),
-                                        .init(color: .black.opacity(0.88), location: 0.65),
-                                        .init(color: .clear, location: 1.0),
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
+                GeometryReader { proxy in
+                    let topInset = proxy.safeAreaInsets.top
+                    if topInset > 0 {
+                        let scrimHeight = topInset + 18
+                        ZStack(alignment: .top) {
+                            Rectangle()
+                                .fill(.ultraThinMaterial)
+                                .mask(
+                                    LinearGradient(
+                                        stops: [
+                                            .init(color: .black, location: 0.0),
+                                            .init(color: .black.opacity(0.88), location: 0.65),
+                                            .init(color: .clear, location: 1.0),
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
                                 )
-                            )
 
-                        LinearGradient(
-                            stops: [
-                                .init(color: windowBackground.opacity(0.92), location: 0.0),
-                                .init(color: windowBackground.opacity(0.65), location: 0.68),
-                                .init(color: windowBackground.opacity(0.0), location: 1.0),
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
+                            LinearGradient(
+                                stops: [
+                                    .init(color: windowBackground.opacity(0.92), location: 0.0),
+                                    .init(color: windowBackground.opacity(0.65), location: 0.68),
+                                    .init(color: windowBackground.opacity(0.0), location: 1.0),
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        }
+                        .frame(height: scrimHeight)
+                        .frame(maxWidth: .infinity)
+                        .ignoresSafeArea(edges: .top)
                     }
-                    .frame(height: scrimHeight)
-                    .frame(maxWidth: .infinity)
-                    .ignoresSafeArea(edges: .top)
-                    .allowsHitTesting(false)
                 }
+                .allowsHitTesting(false)
             }
     }
 }
