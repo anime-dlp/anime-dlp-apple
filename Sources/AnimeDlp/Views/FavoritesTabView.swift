@@ -13,7 +13,7 @@ struct FavoritesTabView: View {
     ]
 
     var body: some View {
-        Group {
+        ScrollView {
             if hasLoaded && groups.isEmpty {
                 VStack(spacing: 14) {
                     Image(systemName: "star")
@@ -26,25 +26,23 @@ struct FavoritesTabView: View {
                         .font(.body)
                         .foregroundStyle(themeManager.colors.secondaryText)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .containerRelativeFrame([.horizontal, .vertical])
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(groups) { group in
-                            sectionHeader(status: group.status, count: group.items.count)
-                            LazyVGrid(columns: columns, spacing: 18) {
-                                ForEach(group.items) { item in
-                                    CoverCardView(item: item) {
-                                        appState.openAnimeDetails(item)
-                                    }
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(groups) { group in
+                        sectionHeader(status: group.status, count: group.items.count)
+                        LazyVGrid(columns: columns, spacing: 18) {
+                            ForEach(group.items) { item in
+                                CoverCardView(item: item) {
+                                    appState.openAnimeDetails(item)
                                 }
                             }
-                            .padding(.horizontal, 18)
-                            .padding(.bottom, 12)
                         }
+                        .padding(.horizontal, 18)
+                        .padding(.bottom, 12)
                     }
-                    .padding(.vertical, 12)
                 }
+                .padding(.vertical, 12)
             }
         }
         .onAppear {

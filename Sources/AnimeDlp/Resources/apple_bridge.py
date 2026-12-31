@@ -115,6 +115,17 @@ def _resolve_watch_status(item: dict) -> str:
     return watch_history.get_watch_status(item)
 
 
+def _resolve_shikimori_url(item: dict, sid_str: str | None) -> str | None:
+    shiki_url = (item.get("material_data") or {}).get("shikimori_url")
+    if isinstance(shiki_url, str) and shiki_url.strip():
+        return shiki_url.strip()
+    if sid_str:
+        shiki_sid = sid_str.strip()
+        shiki_sid = shiki_sid if shiki_sid.startswith("z") else f"z{shiki_sid}"
+        return f"https://shikimori.one/animes/{shiki_sid}"
+    return None
+
+
 def _serialize_item(item: dict, idx: int = 0) -> dict:
     from anime_dlp.core import watch_history
     from anime_dlp.core.anime_info import extract_anime_info
@@ -142,6 +153,7 @@ def _serialize_item(item: dict, idx: int = 0) -> dict:
         "year": year_int,
         "type_label": anime_type,
         "poster_url": info.poster_url,
+        "shikimori_url": _resolve_shikimori_url(item, sid_str),
         "is_fully_watched": watch_history.is_fully_watched(sid_str),
         "watch_status": _resolve_watch_status(item),
         "raw_item_json": json.dumps(item, ensure_ascii=False),
@@ -323,11 +335,7 @@ def load_anime_details(raw_item_json: str) -> str:
     info = extract_anime_info(item)
     rows = [{"label": k, "value": v} for k, v in build_detail_rows(info)]
 
-    shiki_url = (item.get("material_data") or {}).get("shikimori_url")
-    if not shiki_url and sid_str:
-        shiki_sid = sid_str.strip()
-        shiki_sid = shiki_sid if shiki_sid.startswith("z") else f"z{shiki_sid}"
-        shiki_url = f"https://shikimori.one/animes/{shiki_sid}"
+    shiki_url = _resolve_shikimori_url(item, sid_str or None)
 
     norm_translations = []
     for t in translations_raw:
@@ -419,6 +427,17 @@ def load_related_anime(shikimori_id: str, shikimori_url: str | None = None) -> s
             }
         )
     return json.dumps(result, ensure_ascii=False)
+
+
+def get_favorite_ids() -> str:
+    from anime_dlp.core import favorites
+
+    ids = []
+    for item in favorites.load():
+        sid = item.get("shikimori_id")
+        if sid is not None and str(sid).strip():
+            ids.append(str(sid).strip())
+    return json.dumps(ids, ensure_ascii=False)
 
 
 def toggle_favorite(raw_item_json: str) -> bool:

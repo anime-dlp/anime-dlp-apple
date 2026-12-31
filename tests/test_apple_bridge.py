@@ -117,6 +117,21 @@ class AppleBridgeTests(unittest.TestCase):
         self.assertEqual(grouped_watched["groups"][0]["items"][0]["watch_status"], "Просмотрено")
         self.assertTrue(grouped_watched["groups"][0]["items"][0]["is_fully_watched"])
 
+    def test_favorite_ids_and_serialized_shikimori_url(self):
+        item_with_id = {
+            "title": "Тестовый Тайтл",
+            "shikimori_id": "54321",
+            "year": 2025,
+            "type": "anime-serial",
+            "material_data": {"episodes_total": 12},
+        }
+        serialized = macos_bridge._serialize_item(item_with_id, 0)
+        self.assertEqual(serialized["shikimori_url"], "https://shikimori.one/animes/z54321")
+
+        self.assertEqual(json.loads(macos_bridge.get_favorite_ids()), [])
+        self.assertTrue(macos_bridge.toggle_favorite(json.dumps(item_with_id, ensure_ascii=False)))
+        self.assertEqual(json.loads(macos_bridge.get_favorite_ids()), ["54321"])
+
 
 if __name__ == "__main__":
     unittest.main()

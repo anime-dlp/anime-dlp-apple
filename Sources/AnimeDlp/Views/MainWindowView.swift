@@ -6,130 +6,13 @@ struct MainWindowView: View {
     @ObservedObject var playerSession: PlayerSession
 
     @Environment(\.colorScheme) private var systemColorScheme
-    #if os(iOS)
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    #endif
-
-    @Namespace private var tabGlassNamespace
-
-    private var isCompactWidth: Bool {
-        #if os(iOS)
-        return horizontalSizeClass == .compact
-        #else
-        return false
-        #endif
-    }
 
     var body: some View {
         ZStack {
             themeManager.colors.windowBackground
                 .ignoresSafeArea()
 
-            NavigationStack(path: $appState.navigationPath) {
-                homeTabsContent
-                    .safeAreaInset(edge: .bottom, spacing: 0) {
-                        if isCompactWidth {
-                            compactBottomTabBar
-                                .padding(.horizontal, 12)
-                                .padding(.bottom, 8)
-                        }
-                    }
-                    .navigationTitle("")
-                    .toolbarTitleDisplayMode(.inline)
-                    .toolbar {
-                        #if os(macOS)
-                        ToolbarItemGroup(placement: .navigation) {
-                            Button {
-                                appState.showSettingsSheet = true
-                            } label: {
-                                Image(systemName: "gearshape")
-                            }
-                            .help("Настройки (⌘,)")
-
-                            Button {
-                                appState.showAboutSheet = true
-                            } label: {
-                                Image(systemName: "info.circle")
-                            }
-                            .help("О программе")
-                        }
-                        #else
-                        ToolbarItemGroup(placement: .topBarLeading) {
-                            Button {
-                                appState.showSettingsSheet = true
-                            } label: {
-                                Image(systemName: "gearshape")
-                            }
-
-                            Button {
-                                appState.showAboutSheet = true
-                            } label: {
-                                Image(systemName: "info.circle")
-                            }
-                        }
-                        #endif
-
-                        if !isCompactWidth {
-                            ToolbarItem(placement: .principal) {
-                                liquidGlassTabSwitcher
-                            }
-                        }
-
-                        ToolbarItem(placement: .primaryAction) {
-                            HStack(spacing: 8) {
-                                if playerSession.isPiPActive && !appState.isOnPlayerPage {
-                                    Button {
-                                        playerSession.restorePlayerPageFromPiP()
-                                    } label: {
-                                        Label("К плееру", systemImage: "pip.exit")
-                                    }
-                                    .help("Вернуться на экран плеера")
-                                }
-
-                                Button {
-                                    appState.triggerRefreshAll()
-                                } label: {
-                                    if appState.isRefreshing {
-                                        ProgressView()
-                                            .controlSize(.small)
-                                    } else {
-                                        Image(systemName: "arrow.clockwise")
-                                    }
-                                }
-                                .disabled(appState.isRefreshing)
-                                .help("Обновить и очистить кэш (⌘R)")
-                            }
-                        }
-                    }
-                    .navigationDestination(for: AppRoute.self) { route in
-                        switch route {
-                        case .genre(let genre):
-                            GenrePageView(genre: genre)
-
-                        case .details(let item):
-                            DetailsPageView(initialItem: item) { playItem, tr, sc, ep in
-                                playerSession.open(
-                                    item: playItem,
-                                    translation: tr,
-                                    seriesCount: sc,
-                                    episode: ep,
-                                    appState: appState
-                                )
-                            }
-
-                        case .download(let item, let translationId, let episodes, let downloadDir):
-                            DownloadPageView(
-                                item: item,
-                                translationId: translationId,
-                                episodes: episodes,
-                                downloadDir: downloadDir
-                            )
-
-                        case .player:
-                            PlayerRouteView(session: playerSession)
-                        }
-                    }
-            }
+            tabNavigationRootView
 
             // Persistent AVPlayerView + Liquid Glass overlay host:
             // Stays mounted in NSWindow when PiP is active so pressing Back never kills native PiP!
@@ -172,9 +55,20 @@ struct MainWindowView: View {
             if newTab == .favorites {
                 appState.notifyFavoritesChanged()
             }
+            syncNavigationHandoff()
         }
-        .onAppear {
+        .onAppear { [playerSession, appState] in
             themeManager.updateSystemColorScheme(systemColorScheme)
+            appState.onStartPlayback = { [weak playerSession, weak appState] playItem, tr, sc, ep in
+                guard let playerSession, let appState else { return }
+                playerSession.open(
+                    item: playItem,
+                    translation: tr,
+                    seriesCount: sc,
+                    episode: ep,
+                    appState: appState
+                )
+            }
             HandoffManager.shared.registerIncomingHandler { activity in
                 if activity.activityType == HandoffActivityType.watch {
                     handleContinueWatchActivity(activity)
@@ -187,7 +81,7 @@ struct MainWindowView: View {
         .onChange(of: systemColorScheme) { _, newScheme in
             themeManager.updateSystemColorScheme(newScheme)
         }
-        .onChange(of: appState.navigationPath) { _, _ in
+        .onChange(of: appState.tabPaths) { _, _ in
             syncNavigationHandoff()
         }
         .onContinueUserActivity(HandoffActivityType.watch) { activity in
@@ -256,100 +150,223 @@ struct MainWindowView: View {
         appState.navigationPath = [.details(item)]
     }
 
-    private var compactBottomTabBar: some View {
-        GlassEffectContainer(spacing: 4) {
-            HStack(spacing: 4) {
-                ForEach(HomeTab.allCases) { tab in
-                    let isSelected = (appState.selectedTab == tab)
-                    Button {
-                        withAnimation(.snappy(duration: 0.22)) {
-                            appState.selectedTab = tab
-                        }
-                    } label: {
-                        VStack(spacing: 3) {
-                            Image(systemName: tab.systemImage)
-                                .font(.system(size: 16, weight: .semibold))
-                            Text(tab.title)
-                                .font(.caption2.weight(isSelected ? .semibold : .regular))
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .foregroundStyle(
-                            isSelected ? themeManager.colors.accent : themeManager.colors.primaryText.opacity(0.85)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .glassEffect(themeManager.barGlass, in: .capsule)
-        }
-    }
-
-    /// Keeps all 4 tabs mounted in memory like GTK's Adw.ViewStack so scroll positions and search input persist.
-    private var homeTabsContent: some View {
-        ZStack {
-            themeManager.colors.viewBackground
-                .ignoresSafeArea()
-
-            CatalogTabView()
-                .opacity(appState.selectedTab == .catalog ? 1 : 0)
-                .allowsHitTesting(appState.selectedTab == .catalog)
-
-            CategoriesTabView()
-                .opacity(appState.selectedTab == .categories ? 1 : 0)
-                .allowsHitTesting(appState.selectedTab == .categories)
-
-            FavoritesTabView()
-                .opacity(appState.selectedTab == .favorites ? 1 : 0)
-                .allowsHitTesting(appState.selectedTab == .favorites)
-
-            SearchTabView()
-                .opacity(appState.selectedTab == .search ? 1 : 0)
-                .allowsHitTesting(appState.selectedTab == .search)
-                .disabled(appState.selectedTab != .search)
-                .accessibilityHidden(appState.selectedTab != .search)
-        }
-    }
-
-    /// Centered 4-tab switcher in the window HeaderBar styled with Liquid Glass (matching GTK Adw.ViewSwitcherTitle).
-    private var liquidGlassTabSwitcher: some View {
-        GlassEffectContainer(spacing: 4) {
-            HStack(spacing: 2) {
-                ForEach(HomeTab.allCases) { tab in
-                    let isSelected = (appState.selectedTab == tab)
-                    Button {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-                            appState.selectedTab = tab
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: tab.systemImage)
-                                .font(.callout.weight(isSelected ? .semibold : .regular))
-                            Text(tab.title)
-                                .font(.callout.weight(isSelected ? .semibold : .medium))
-                        }
-                        .foregroundStyle(
-                            isSelected ? themeManager.colors.accent : themeManager.colors.primaryText
-                        )
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background {
-                            if isSelected {
-                                Capsule()
-                                    .fill(themeManager.colors.accent.opacity(0.16))
-                                    .matchedGeometryEffect(id: "active-tab-pill", in: tabGlassNamespace)
+    private var tabNavigationRootView: some View {
+        TabView(selection: $appState.selectedTab) {
+            ForEach(HomeTab.allCases) { tab in
+                Tab(tab.title, systemImage: tab.systemImage, value: tab) {
+                    NavigationStack(path: navigationBinding(for: tab)) {
+                        tabRootContainer(for: tab)
+                            .navigationDestination(for: AppRoute.self) { route in
+                                routeDestinationView(for: route)
                             }
-                        }
-                        .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
                 }
             }
-            .padding(3)
-            .glassEffect(themeManager.barGlass, in: .capsule)
+        }
+        .tabViewStyle(.tabBarOnly)
+        .adaptiveTabBarMinimize()
+    }
+
+    private func navigationBinding(for tab: HomeTab) -> Binding<[AppRoute]> {
+        Binding(
+            get: { appState.tabPaths[tab] ?? [] },
+            set: { appState.tabPaths[tab] = $0 }
+        )
+    }
+
+    private func tabRootContainer(for tab: HomeTab) -> some View {
+        tabContent(for: tab)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(themeManager.colors.viewBackground.ignoresSafeArea())
+            .iosTopBarScrim(windowBackground: themeManager.colors.windowBackground)
+            .navigationTitle("")
+            .toolbarTitleDisplayMode(.inline)
+            .toolbar { rootToolbarContent }
+    }
+
+    @ToolbarContentBuilder
+    private var rootToolbarContent: some ToolbarContent {
+        #if os(macOS)
+        ToolbarItemGroup(placement: .navigation) {
+            Button {
+                appState.showSettingsSheet = true
+            } label: {
+                Image(systemName: "gearshape")
+            }
+            .help("Настройки (⌘,)")
+
+            Button {
+                appState.showAboutSheet = true
+            } label: {
+                Image(systemName: "info.circle")
+            }
+            .help("О программе")
+        }
+        #else
+        ToolbarItemGroup(placement: .topBarLeading) {
+            Button {
+                appState.showSettingsSheet = true
+            } label: {
+                Image(systemName: "gearshape")
+            }
+
+            Button {
+                appState.showAboutSheet = true
+            } label: {
+                Image(systemName: "info.circle")
+            }
+        }
+        #endif
+
+        ToolbarItem(placement: .primaryAction) {
+            HStack(spacing: 8) {
+                if playerSession.isPiPActive && !appState.isOnPlayerPage {
+                    Button {
+                        playerSession.restorePlayerPageFromPiP()
+                    } label: {
+                        Label("К плееру", systemImage: "pip.exit")
+                    }
+                    .help("Вернуться на экран плеера")
+                }
+
+                Button {
+                    appState.triggerRefreshAll()
+                } label: {
+                    if appState.isRefreshing {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+                .disabled(appState.isRefreshing)
+                .help("Обновить и очистить кэш (⌘R)")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func routeDestinationView(for route: AppRoute) -> some View {
+        switch route {
+        case .genre(let genre):
+            GenrePageView(genre: genre)
+                .iosTopBarScrim(windowBackground: themeManager.colors.windowBackground)
+
+        case .details(let item):
+            DetailsPageView(initialItem: item) { playItem, tr, sc, ep in
+                playerSession.open(
+                    item: playItem,
+                    translation: tr,
+                    seriesCount: sc,
+                    episode: ep,
+                    appState: appState
+                )
+            }
+            .iosTopBarScrim(windowBackground: themeManager.colors.windowBackground)
+
+        case .download(let item, let translationId, let episodes, let downloadDir):
+            DownloadPageView(
+                item: item,
+                translationId: translationId,
+                episodes: episodes,
+                downloadDir: downloadDir
+            )
+            .iosTopBarScrim(windowBackground: themeManager.colors.windowBackground)
+
+        case .player:
+            PlayerRouteView(session: playerSession)
+                .hideTabBarInPlayer()
+        }
+    }
+
+    @ViewBuilder
+    private func tabContent(for tab: HomeTab) -> some View {
+        switch tab {
+        case .catalog:
+            CatalogTabView()
+        case .categories:
+            CategoriesTabView()
+        case .favorites:
+            FavoritesTabView()
+        case .search:
+            SearchTabView()
         }
     }
 }
+
+private extension View {
+    @ViewBuilder
+    func adaptiveTabBarMinimize() -> some View {
+        #if os(iOS)
+        self.tabBarMinimizeBehavior(.onScrollDown)
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
+    func hideTabBarInPlayer() -> some View {
+        #if os(iOS)
+        self.toolbar(.hidden, for: .tabBar)
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
+    func iosTopBarScrim(windowBackground: Color) -> some View {
+        #if os(iOS)
+        self.modifier(IOSTopBarScrimModifier(windowBackground: windowBackground))
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(iOS)
+private struct IOSTopBarScrimModifier: ViewModifier {
+    let windowBackground: Color
+
+    func body(content: Content) -> some View {
+        content
+            .scrollEdgeEffectHidden(true, for: .top)
+            .overlay(alignment: .top) {
+                GeometryReader { proxy in
+                    let topInset = proxy.safeAreaInsets.top
+                    if topInset > 0 {
+                        let scrimHeight = topInset + 18
+                        ZStack(alignment: .top) {
+                            Rectangle()
+                                .fill(.ultraThinMaterial)
+                                .mask(
+                                    LinearGradient(
+                                        stops: [
+                                            .init(color: .black, location: 0.0),
+                                            .init(color: .black.opacity(0.88), location: 0.65),
+                                            .init(color: .clear, location: 1.0),
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+
+                            LinearGradient(
+                                stops: [
+                                    .init(color: windowBackground.opacity(0.92), location: 0.0),
+                                    .init(color: windowBackground.opacity(0.65), location: 0.68),
+                                    .init(color: windowBackground.opacity(0.0), location: 1.0),
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        }
+                        .frame(height: scrimHeight)
+                        .frame(maxWidth: .infinity)
+                        .ignoresSafeArea(edges: .top)
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+    }
+}
+#endif

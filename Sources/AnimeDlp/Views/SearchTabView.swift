@@ -18,37 +18,37 @@ struct SearchTabView: View {
     }
 
     var body: some View {
-        VStack(spacing: 14) {
-            // Liquid Glass Search Field
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(themeManager.colors.secondaryText)
-                TextField("Введите название аниме", text: $query)
-                    .textFieldStyle(.plain)
-                    .font(.body)
-                    .foregroundStyle(themeManager.colors.primaryText)
-                    .focused($searchFocused)
-                    .onSubmit {
-                        triggerImmediateSearch()
+        ScrollView {
+            VStack(spacing: 14) {
+                // Liquid Glass Search Field
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(themeManager.colors.secondaryText)
+                    TextField("Введите название аниме", text: $query)
+                        .textFieldStyle(.plain)
+                        .font(.body)
+                        .foregroundStyle(themeManager.colors.primaryText)
+                        .focused($searchFocused)
+                        .onSubmit {
+                            triggerImmediateSearch()
+                        }
+                    if !query.isEmpty {
+                        Button {
+                            query = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(themeManager.colors.secondaryText)
+                        }
+                        .buttonStyle(.plain)
                     }
-                if !query.isEmpty {
-                    Button {
-                        query = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(themeManager.colors.secondaryText)
-                    }
-                    .buttonStyle(.plain)
                 }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .glassEffect(themeManager.interactiveGlass, in: .capsule)
-            .padding(.horizontal, 18)
-            .padding(.top, 14)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .glassEffect(themeManager.interactiveGlass, in: .capsule)
+                .padding(.horizontal, 18)
+                .padding(.top, 14)
 
-            // Results area
-            Group {
+                // Results area
                 switch state {
                 case .empty:
                     VStack(spacing: 12) {
@@ -62,12 +62,14 @@ struct SearchTabView: View {
                             .font(.body)
                             .foregroundStyle(themeManager.colors.secondaryText)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 120)
 
                 case .loading:
                     ProgressView()
                         .controlSize(.large)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 120)
 
                 case .notFound:
                     VStack(spacing: 12) {
@@ -78,29 +80,29 @@ struct SearchTabView: View {
                             .font(.title2.weight(.semibold))
                             .foregroundStyle(themeManager.colors.primaryText)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 120)
 
                 case .results:
-                    ScrollView {
-                        VStack(spacing: 0) {
-                            ForEach(Array(results.enumerated()), id: \.element.id) { idx, item in
-                                SearchResultRowView(item: item) {
-                                    searchFocused = false
-                                    appState.openAnimeDetails(item)
-                                }
-                                if idx < results.count - 1 {
-                                    Divider()
-                                        .padding(.leading, 16)
-                                }
+                    VStack(spacing: 0) {
+                        ForEach(Array(results.enumerated()), id: \.element.id) { idx, item in
+                            SearchResultRowView(item: item) {
+                                searchFocused = false
+                                appState.openAnimeDetails(item)
+                            }
+                            if idx < results.count - 1 {
+                                Divider()
+                                    .padding(.leading, 16)
                             }
                         }
-                        .themedCard(cornerRadius: 14)
-                        .padding(.horizontal, 18)
-                        .padding(.bottom, 20)
                     }
+                    .themedCard(cornerRadius: 14)
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 20)
                 }
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .onAppear {
             #if os(macOS)
             if appState.selectedTab == .search {
@@ -219,6 +221,7 @@ private struct SearchResultRowView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .animeContextMenu(item: item)
         .onHover { isHovered = $0 }
     }
 }

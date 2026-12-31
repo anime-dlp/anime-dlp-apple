@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Poster card matching GTK CoverCard (140x200 rounded poster + 2-line centered title + green watched badge).
 struct CoverCardView: View {
+    let animeItem: AnimeItem?
     let title: String
     let posterUrl: String?
     let staticImage: PlatformImage?
@@ -20,6 +21,7 @@ struct CoverCardView: View {
     private let posterHeight: CGFloat = 210
 
     init(item: AnimeItem, onClick: @escaping () -> Void) {
+        self.animeItem = item
         self.title = item.title
         self.posterUrl = item.posterUrl
         self.staticImage = nil
@@ -29,6 +31,7 @@ struct CoverCardView: View {
     }
 
     init(genreTitle: String, staticImage: PlatformImage?, onClick: @escaping () -> Void) {
+        self.animeItem = nil
         self.title = genreTitle
         self.posterUrl = nil
         self.staticImage = staticImage
@@ -81,6 +84,7 @@ struct CoverCardView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .animeContextMenu(item: animeItem)
         .onHover { hovering in
             isHovered = hovering
         }
