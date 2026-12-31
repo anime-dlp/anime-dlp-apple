@@ -41,7 +41,8 @@ struct DownloadPageView: View {
                 progressListView
             }
         }
-        .navigationTitle("Скачивание")
+        .navigationTitle("")
+        .toolbarTitleDisplayMode(.inline)
         .background(themeManager.colors.viewBackground.ignoresSafeArea())
         .toolbar {
             if !isFinished {

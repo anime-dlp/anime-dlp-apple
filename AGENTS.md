@@ -29,3 +29,4 @@ anime-dlp-apple/
 - Вся Python-логика в `site-packages` должна оставаться **100% pure-Python** (ноль `.so` файлов — проверяется в `prepare_python_runtime.sh` и `build_ipa.sh`).
 - При локальной разработке держите соседнюю папку `../core` (или задайте `ANIME_DLP_CORE_PATH`) — `prepare_python_runtime.sh` и `PythonBridge.swift` подхватят её автоматически.
 - Версию в `VERSION` и `project.yml` вручную не бампать — это делает `.github/workflows/release.yml`.
+- При просьбе подготовить релиз обязательно составлять подробный changelog (на русском языке, со списком всех изменений релиза) и записывать его в описание созданного GitHub Release.

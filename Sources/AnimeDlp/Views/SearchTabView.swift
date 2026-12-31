@@ -194,6 +194,17 @@ private struct SearchResultRowView: View {
     var body: some View {
         Button(action: onActivate) {
             HStack(spacing: 12) {
+                CachedPosterView(
+                    posterUrl: item.posterUrl,
+                    placeholderFont: .caption
+                )
+                .frame(width: 28, height: 40)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.75)
+                )
+
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.title)
                         .font(.body.weight(.medium))

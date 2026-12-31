@@ -13,7 +13,6 @@ struct CoverCardView: View {
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var themeManager: ThemeManager
 
-    @State private var loadedImage: PlatformImage?
     @State private var isHovered: Bool = false
     @State private var isWatched: Bool = false
 
@@ -44,9 +43,12 @@ struct CoverCardView: View {
         Button(action: onClick) {
             VStack(spacing: 8) {
                 ZStack(alignment: .topTrailing) {
-                    posterContent
-                        .frame(width: cardWidth, height: posterHeight)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    CachedPosterView(
+                        posterUrl: posterUrl,
+                        staticImage: staticImage
+                    )
+                    .frame(width: cardWidth, height: posterHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 .strokeBorder(
@@ -94,30 +96,6 @@ struct CoverCardView: View {
         .onChange(of: appState.watchHistoryGeneration) { _, _ in
             refreshWatchedFlag()
         }
-        .task(id: "\(posterUrl ?? "")-\(appState.refreshGeneration)") {
-            guard staticImage == nil, let url = posterUrl, !url.isEmpty else { return }
-            if let cached = PythonBridge.shared.imageMemoryCache.object(forKey: url as NSString) {
-                loadedImage = cached
-                return
-            }
-            loadedImage = await PythonBridge.shared.fetchImage(url: url)
-        }
-    }
-
-    @ViewBuilder
-    private var posterContent: some View {
-        if let img = staticImage ?? loadedImage {
-            Image(platformImage: img)
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-        } else {
-            ZStack {
-                themeManager.colors.cardBackground
-                Image(systemName: "film")
-                    .font(.system(size: 30, weight: .light))
-                    .foregroundStyle(themeManager.colors.secondaryText.opacity(0.5))
-            }
-        }
     }
 
     private func refreshWatchedFlag() {
@@ -125,6 +103,46 @@ struct CoverCardView: View {
             isWatched = PythonBridge.shared.isFullyWatchedSync(shikimoriId: sid)
         } else {
             isWatched = initialFullyWatched
+        }
+    }
+}
+
+/// Shared async poster view with memory cache lookup, refresh handling, and themed placeholder.
+struct CachedPosterView: View {
+    let posterUrl: String?
+    var staticImage: PlatformImage? = nil
+    var placeholderFont: Font = .system(size: 30, weight: .light)
+
+    @EnvironmentObject var appState: AppState
+    @EnvironmentObject var themeManager: ThemeManager
+
+    @State private var loadedImage: PlatformImage?
+
+    var body: some View {
+        Group {
+            if let img = staticImage ?? loadedImage {
+                Image(platformImage: img)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                ZStack {
+                    themeManager.colors.cardBackground
+                    Image(systemName: "film")
+                        .font(placeholderFont)
+                        .foregroundStyle(themeManager.colors.secondaryText.opacity(0.5))
+                }
+            }
+        }
+        .task(id: "\(posterUrl ?? "")-\(appState.refreshGeneration)") {
+            guard staticImage == nil, let url = posterUrl, !url.isEmpty else {
+                loadedImage = nil
+                return
+            }
+            if let cached = PythonBridge.shared.imageMemoryCache.object(forKey: url as NSString) {
+                loadedImage = cached
+                return
+            }
+            loadedImage = await PythonBridge.shared.fetchImage(url: url)
         }
     }
 }

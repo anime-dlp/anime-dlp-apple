@@ -117,7 +117,8 @@ struct GenrePageView: View {
 
     var body: some View {
         CatalogGridView(genre: genre)
-            .navigationTitle(genre)
+            .navigationTitle("")
+            .toolbarTitleDisplayMode(.inline)
             .background(themeManager.colors.viewBackground.ignoresSafeArea())
     }
 }
