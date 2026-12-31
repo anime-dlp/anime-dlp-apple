@@ -12,98 +12,11 @@ struct MainWindowView: View {
             themeManager.colors.windowBackground
                 .ignoresSafeArea()
 
-            NavigationStack(path: $appState.navigationPath) {
-                homeTabsContent
-                    .navigationTitle("")
-                    .toolbarTitleDisplayMode(.inline)
-                    .toolbar {
-                        #if os(macOS)
-                        ToolbarItemGroup(placement: .navigation) {
-                            Button {
-                                appState.showSettingsSheet = true
-                            } label: {
-                                Image(systemName: "gearshape")
-                            }
-                            .help("Настройки (⌘,)")
-
-                            Button {
-                                appState.showAboutSheet = true
-                            } label: {
-                                Image(systemName: "info.circle")
-                            }
-                            .help("О программе")
-                        }
-                        #else
-                        ToolbarItemGroup(placement: .topBarLeading) {
-                            Button {
-                                appState.showSettingsSheet = true
-                            } label: {
-                                Image(systemName: "gearshape")
-                            }
-
-                            Button {
-                                appState.showAboutSheet = true
-                            } label: {
-                                Image(systemName: "info.circle")
-                            }
-                        }
-                        #endif
-
-                        ToolbarItem(placement: .primaryAction) {
-                            HStack(spacing: 8) {
-                                if playerSession.isPiPActive && !appState.isOnPlayerPage {
-                                    Button {
-                                        playerSession.restorePlayerPageFromPiP()
-                                    } label: {
-                                        Label("К плееру", systemImage: "pip.exit")
-                                    }
-                                    .help("Вернуться на экран плеера")
-                                }
-
-                                Button {
-                                    appState.triggerRefreshAll()
-                                } label: {
-                                    if appState.isRefreshing {
-                                        ProgressView()
-                                            .controlSize(.small)
-                                    } else {
-                                        Image(systemName: "arrow.clockwise")
-                                    }
-                                }
-                                .disabled(appState.isRefreshing)
-                                .help("Обновить и очистить кэш (⌘R)")
-                            }
-                        }
-                    }
-                    .navigationDestination(for: AppRoute.self) { route in
-                        switch route {
-                        case .genre(let genre):
-                            GenrePageView(genre: genre)
-
-                        case .details(let item):
-                            DetailsPageView(initialItem: item) { playItem, tr, sc, ep in
-                                playerSession.open(
-                                    item: playItem,
-                                    translation: tr,
-                                    seriesCount: sc,
-                                    episode: ep,
-                                    appState: appState
-                                )
-                            }
-
-                        case .download(let item, let translationId, let episodes, let downloadDir):
-                            DownloadPageView(
-                                item: item,
-                                translationId: translationId,
-                                episodes: episodes,
-                                downloadDir: downloadDir
-                            )
-
-                        case .player:
-                            PlayerRouteView(session: playerSession)
-                        }
-                    }
-            }
+            #if os(iOS)
+            iosTabRootView
+            #else
+            macOSNavigationRootView
+            #endif
 
             // Persistent AVPlayerView + Liquid Glass overlay host:
             // Stays mounted in NSWindow when PiP is active so pressing Back never kills native PiP!
@@ -147,7 +60,7 @@ struct MainWindowView: View {
                 appState.notifyFavoritesChanged()
             }
         }
-        .onAppear {
+        .onAppear { [playerSession, appState] in
             themeManager.updateSystemColorScheme(systemColorScheme)
             appState.onStartPlayback = { [weak playerSession, weak appState] playItem, tr, sc, ep in
                 guard let playerSession, let appState else { return }
@@ -240,18 +153,156 @@ struct MainWindowView: View {
         appState.navigationPath = [.details(item)]
     }
 
-    private var homeTabsContent: some View {
+    #if os(iOS)
+    private var iosTabRootView: some View {
         TabView(selection: $appState.selectedTab) {
             ForEach(HomeTab.allCases) { tab in
                 Tab(tab.title, systemImage: tab.systemImage, value: tab) {
-                    tabContent(for: tab)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(themeManager.colors.viewBackground.ignoresSafeArea())
+                    NavigationStack(path: navigationBinding(for: tab)) {
+                        tabRootContainer(for: tab)
+                            .navigationDestination(for: AppRoute.self) { route in
+                                routeDestinationView(for: route)
+                                    .toolbar(.hidden, for: .tabBar)
+                            }
+                    }
                 }
             }
         }
         .tabViewStyle(.tabBarOnly)
-        .adaptiveTabBarMinimize()
+        .tabBarMinimizeBehavior(.onScrollDown)
+    }
+    #else
+    private var macOSNavigationRootView: some View {
+        NavigationStack(path: $appState.navigationPath) {
+            TabView(selection: $appState.selectedTab) {
+                ForEach(HomeTab.allCases) { tab in
+                    Tab(tab.title, systemImage: tab.systemImage, value: tab) {
+                        tabRootContainer(for: tab)
+                    }
+                }
+            }
+            .tabViewStyle(.tabBarOnly)
+            .navigationTitle("")
+            .toolbarTitleDisplayMode(.inline)
+            .toolbar { rootToolbarContent }
+            .navigationDestination(for: AppRoute.self) { route in
+                routeDestinationView(for: route)
+            }
+        }
+    }
+    #endif
+
+    private func navigationBinding(for tab: HomeTab) -> Binding<[AppRoute]> {
+        Binding(
+            get: { appState.selectedTab == tab ? appState.navigationPath : [] },
+            set: { newValue in
+                if appState.selectedTab == tab {
+                    appState.navigationPath = newValue
+                }
+            }
+        )
+    }
+
+    private func tabRootContainer(for tab: HomeTab) -> some View {
+        tabContent(for: tab)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(themeManager.colors.viewBackground.ignoresSafeArea())
+            #if os(iOS)
+            .navigationTitle("")
+            .toolbarTitleDisplayMode(.inline)
+            .toolbar { rootToolbarContent }
+            #endif
+    }
+
+    @ToolbarContentBuilder
+    private var rootToolbarContent: some ToolbarContent {
+        #if os(macOS)
+        ToolbarItemGroup(placement: .navigation) {
+            Button {
+                appState.showSettingsSheet = true
+            } label: {
+                Image(systemName: "gearshape")
+            }
+            .help("Настройки (⌘,)")
+
+            Button {
+                appState.showAboutSheet = true
+            } label: {
+                Image(systemName: "info.circle")
+            }
+            .help("О программе")
+        }
+        #else
+        ToolbarItemGroup(placement: .topBarLeading) {
+            Button {
+                appState.showSettingsSheet = true
+            } label: {
+                Image(systemName: "gearshape")
+            }
+
+            Button {
+                appState.showAboutSheet = true
+            } label: {
+                Image(systemName: "info.circle")
+            }
+        }
+        #endif
+
+        ToolbarItem(placement: .primaryAction) {
+            HStack(spacing: 8) {
+                if playerSession.isPiPActive && !appState.isOnPlayerPage {
+                    Button {
+                        playerSession.restorePlayerPageFromPiP()
+                    } label: {
+                        Label("К плееру", systemImage: "pip.exit")
+                    }
+                    .help("Вернуться на экран плеера")
+                }
+
+                Button {
+                    appState.triggerRefreshAll()
+                } label: {
+                    if appState.isRefreshing {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+                .disabled(appState.isRefreshing)
+                .help("Обновить и очистить кэш (⌘R)")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func routeDestinationView(for route: AppRoute) -> some View {
+        switch route {
+        case .genre(let genre):
+            GenrePageView(genre: genre)
+
+        case .details(let item):
+            DetailsPageView(initialItem: item) { playItem, tr, sc, ep in
+                playerSession.open(
+                    item: playItem,
+                    translation: tr,
+                    seriesCount: sc,
+                    episode: ep,
+                    appState: appState
+                )
+            }
+
+        case .download(let item, let translationId, let episodes, let downloadDir):
+            DownloadPageView(
+                item: item,
+                translationId: translationId,
+                episodes: episodes,
+                downloadDir: downloadDir
+            )
+
+        case .player:
+            PlayerRouteView(session: playerSession)
+        }
     }
 
     @ViewBuilder
@@ -266,16 +317,5 @@ struct MainWindowView: View {
         case .search:
             SearchTabView()
         }
-    }
-}
-
-private extension View {
-    @ViewBuilder
-    func adaptiveTabBarMinimize() -> some View {
-        #if os(iOS)
-        self.tabBarMinimizeBehavior(.onScrollDown)
-        #else
-        self
-        #endif
     }
 }
