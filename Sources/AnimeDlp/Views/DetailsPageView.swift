@@ -149,14 +149,6 @@ struct DetailsPageView: View {
         #endif
     }
 
-    private var isMobileBottomTabBar: Bool {
-        #if os(iOS)
-        return horizontalSizeClass == .compact
-        #else
-        return false
-        #endif
-    }
-
     @ViewBuilder
     private func headerSection(_ d: AnimeDetailsDTO) -> some View {
         if isCompactLayout {
@@ -233,6 +225,11 @@ struct DetailsPageView: View {
                     Spacer()
                 }
                 .padding(.top, 2)
+
+                HStack(spacing: 12) {
+                    playbackActionButtons(d, fullWidth: true)
+                }
+                .padding(.top, 4)
             } else {
                 HStack(alignment: .top, spacing: 10) {
                     Text(d.title)
@@ -571,86 +568,39 @@ struct DetailsPageView: View {
     }
 
     @ViewBuilder
-    private func bottomActionBar(_ d: AnimeDetailsDTO) -> some View {
+    private func playbackActionButtons(_ d: AnimeDetailsDTO, fullWidth: Bool) -> some View {
         let nextEp = nextPlayEpisode(d)
         let playTooltip = d.isMovie ? "Воспроизвести фильм" : "Воспроизвести (серия \(nextEp))"
 
-        if isMobileBottomTabBar {
+        Button {
+            playEpisode(d, episode: nextEp)
+        } label: {
+            Label("Воспроизвести", systemImage: "play.fill")
+                .lineLimit(1)
+        }
+        .buttonStyle(GlassPillButtonStyle(fullWidth: fullWidth))
+        .disabled(d.translations.isEmpty)
+        .help(playTooltip)
+
+        Button {
+            startDownloadFlow(d)
+        } label: {
+            Label("Скачать", systemImage: "arrow.down.circle.fill")
+                .lineLimit(1)
+                .frame(maxWidth: fullWidth ? .infinity : nil)
+        }
+        .buttonStyle(SuggestedPillButtonStyle())
+        .disabled(d.translations.isEmpty)
+    }
+
+    @ViewBuilder
+    private func bottomActionBar(_ d: AnimeDetailsDTO) -> some View {
+        if !isCompactLayout {
             HStack(spacing: 12) {
                 Spacer()
-
-                Button {
-                    playEpisode(d, episode: nextEp)
-                } label: {
-                    Image(systemName: "play.fill")
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(themeManager.colors.primaryText)
-                        .frame(width: 50, height: 50)
-                }
-                .buttonStyle(.plain)
-                .contentShape(.circle)
-                .glassEffect(themeManager.interactiveGlass, in: .circle)
-                .opacity(d.translations.isEmpty ? 0.45 : 1.0)
-                .disabled(d.translations.isEmpty)
-                .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
-                .help(playTooltip)
-
-                Button {
-                    startDownloadFlow(d)
-                } label: {
-                    Image(systemName: "arrow.down")
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(
-                            themeManager.colors.isRainbowButton
-                                ? Color.white
-                                : themeManager.colors.accentForeground
-                        )
-                        .frame(width: 50, height: 50)
-                        .background {
-                            if themeManager.colors.isRainbowButton {
-                                Circle().fill(PaletteColorSpec.rainbowGradient)
-                            } else {
-                                Circle().fill(themeManager.colors.accent.opacity(0.92))
-                            }
-                        }
-                }
-                .buttonStyle(.plain)
-                .contentShape(.circle)
-                .glassEffect(.regular.interactive(), in: .circle)
-                .opacity(d.translations.isEmpty ? 0.45 : 1.0)
-                .disabled(d.translations.isEmpty)
-                .shadow(color: .black.opacity(0.24), radius: 10, y: 4)
-                .help("Скачать")
+                playbackActionButtons(d, fullWidth: false)
             }
-            .padding(.horizontal, 18)
-            .padding(.bottom, 10)
-        } else {
-            HStack(spacing: 12) {
-                if !isCompactLayout {
-                    Spacer()
-                }
-
-                Button {
-                    playEpisode(d, episode: nextEp)
-                } label: {
-                    Label("Воспроизвести", systemImage: "play.fill")
-                        .lineLimit(1)
-                }
-                .buttonStyle(GlassPillButtonStyle(fullWidth: isCompactLayout))
-                .disabled(d.translations.isEmpty)
-                .help(playTooltip)
-
-                Button {
-                    startDownloadFlow(d)
-                } label: {
-                    Label("Скачать", systemImage: "arrow.down.circle.fill")
-                        .lineLimit(1)
-                        .frame(maxWidth: isCompactLayout ? .infinity : nil)
-                }
-                .buttonStyle(SuggestedPillButtonStyle())
-                .disabled(d.translations.isEmpty)
-            }
-            .padding(.horizontal, isCompactLayout ? 16 : 22)
+            .padding(.horizontal, 22)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity)
             .background {
