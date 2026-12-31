@@ -6,20 +6,13 @@ struct MainWindowView: View {
     @ObservedObject var playerSession: PlayerSession
 
     @Environment(\.colorScheme) private var systemColorScheme
-    #if os(iOS)
-    @State private var topSafeAreaInset: CGFloat = 0
-    #endif
 
     var body: some View {
         ZStack {
             themeManager.colors.windowBackground
                 .ignoresSafeArea()
 
-            #if os(iOS)
-            iosTabRootView
-            #else
-            macOSNavigationRootView
-            #endif
+            tabNavigationRootView
 
             // Persistent AVPlayerView + Liquid Glass overlay host:
             // Stays mounted in NSWindow when PiP is active so pressing Back never kills native PiP!
@@ -62,6 +55,7 @@ struct MainWindowView: View {
             if newTab == .favorites {
                 appState.notifyFavoritesChanged()
             }
+            syncNavigationHandoff()
         }
         .onAppear { [playerSession, appState] in
             themeManager.updateSystemColorScheme(systemColorScheme)
@@ -87,7 +81,7 @@ struct MainWindowView: View {
         .onChange(of: systemColorScheme) { _, newScheme in
             themeManager.updateSystemColorScheme(newScheme)
         }
-        .onChange(of: appState.navigationPath) { _, _ in
+        .onChange(of: appState.tabPaths) { _, _ in
             syncNavigationHandoff()
         }
         .onContinueUserActivity(HandoffActivityType.watch) { activity in
@@ -156,8 +150,7 @@ struct MainWindowView: View {
         appState.navigationPath = [.details(item)]
     }
 
-    #if os(iOS)
-    private var iosTabRootView: some View {
+    private var tabNavigationRootView: some View {
         TabView(selection: $appState.selectedTab) {
             ForEach(HomeTab.allCases) { tab in
                 Tab(tab.title, systemImage: tab.systemImage, value: tab) {
@@ -165,44 +158,19 @@ struct MainWindowView: View {
                         tabRootContainer(for: tab)
                             .navigationDestination(for: AppRoute.self) { route in
                                 routeDestinationView(for: route)
-                                    .toolbar(.hidden, for: .tabBar)
                             }
                     }
                 }
             }
         }
         .tabViewStyle(.tabBarOnly)
-        .tabBarMinimizeBehavior(.onScrollDown)
+        .adaptiveTabBarMinimize()
     }
-    #else
-    private var macOSNavigationRootView: some View {
-        NavigationStack(path: $appState.navigationPath) {
-            TabView(selection: $appState.selectedTab) {
-                ForEach(HomeTab.allCases) { tab in
-                    Tab(tab.title, systemImage: tab.systemImage, value: tab) {
-                        tabRootContainer(for: tab)
-                    }
-                }
-            }
-            .tabViewStyle(.tabBarOnly)
-            .navigationTitle("")
-            .toolbarTitleDisplayMode(.inline)
-            .toolbar { rootToolbarContent }
-            .navigationDestination(for: AppRoute.self) { route in
-                routeDestinationView(for: route)
-            }
-        }
-    }
-    #endif
 
     private func navigationBinding(for tab: HomeTab) -> Binding<[AppRoute]> {
         Binding(
-            get: { appState.selectedTab == tab ? appState.navigationPath : [] },
-            set: { newValue in
-                if appState.selectedTab == tab {
-                    appState.navigationPath = newValue
-                }
-            }
+            get: { appState.tabPaths[tab] ?? [] },
+            set: { appState.tabPaths[tab] = $0 }
         )
     }
 
@@ -210,61 +178,11 @@ struct MainWindowView: View {
         tabContent(for: tab)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(themeManager.colors.viewBackground.ignoresSafeArea())
-            #if os(iOS)
-            .scrollEdgeEffectHidden(true, for: .top)
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.safeAreaInsets.top
-            } action: { newTop in
-                if newTop > 0 {
-                    topSafeAreaInset = newTop
-                }
-            }
-            .overlay(alignment: .top) {
-                iosTopBarScrim
-            }
+            .iosTopBarScrim(windowBackground: themeManager.colors.windowBackground)
             .navigationTitle("")
             .toolbarTitleDisplayMode(.inline)
             .toolbar { rootToolbarContent }
-            #endif
     }
-
-    #if os(iOS)
-    @ViewBuilder
-    private var iosTopBarScrim: some View {
-        if topSafeAreaInset > 0 {
-            let scrimHeight = topSafeAreaInset + 18
-            ZStack(alignment: .top) {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .mask(
-                        LinearGradient(
-                            stops: [
-                                .init(color: .black, location: 0.0),
-                                .init(color: .black.opacity(0.88), location: 0.65),
-                                .init(color: .clear, location: 1.0),
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-
-                LinearGradient(
-                    stops: [
-                        .init(color: themeManager.colors.windowBackground.opacity(0.92), location: 0.0),
-                        .init(color: themeManager.colors.windowBackground.opacity(0.65), location: 0.68),
-                        .init(color: themeManager.colors.windowBackground.opacity(0.0), location: 1.0),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            }
-            .frame(height: scrimHeight)
-            .frame(maxWidth: .infinity)
-            .ignoresSafeArea(edges: .top)
-            .allowsHitTesting(false)
-        }
-    }
-    #endif
 
     @ToolbarContentBuilder
     private var rootToolbarContent: some ToolbarContent {
@@ -332,6 +250,7 @@ struct MainWindowView: View {
         switch route {
         case .genre(let genre):
             GenrePageView(genre: genre)
+                .iosTopBarScrim(windowBackground: themeManager.colors.windowBackground)
 
         case .details(let item):
             DetailsPageView(initialItem: item) { playItem, tr, sc, ep in
@@ -343,6 +262,7 @@ struct MainWindowView: View {
                     appState: appState
                 )
             }
+            .iosTopBarScrim(windowBackground: themeManager.colors.windowBackground)
 
         case .download(let item, let translationId, let episodes, let downloadDir):
             DownloadPageView(
@@ -351,9 +271,11 @@ struct MainWindowView: View {
                 episodes: episodes,
                 downloadDir: downloadDir
             )
+            .iosTopBarScrim(windowBackground: themeManager.colors.windowBackground)
 
         case .player:
             PlayerRouteView(session: playerSession)
+                .hideTabBarInPlayer()
         }
     }
 
@@ -371,3 +293,85 @@ struct MainWindowView: View {
         }
     }
 }
+
+private extension View {
+    @ViewBuilder
+    func adaptiveTabBarMinimize() -> some View {
+        #if os(iOS)
+        self.tabBarMinimizeBehavior(.onScrollDown)
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
+    func hideTabBarInPlayer() -> some View {
+        #if os(iOS)
+        self.toolbar(.hidden, for: .tabBar)
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
+    func iosTopBarScrim(windowBackground: Color) -> some View {
+        #if os(iOS)
+        self.modifier(IOSTopBarScrimModifier(windowBackground: windowBackground))
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(iOS)
+private struct IOSTopBarScrimModifier: ViewModifier {
+    let windowBackground: Color
+    @State private var topSafeAreaInset: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .scrollEdgeEffectHidden(true, for: .top)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.safeAreaInsets.top
+            } action: { newTop in
+                if newTop > 0 {
+                    topSafeAreaInset = newTop
+                }
+            }
+            .overlay(alignment: .top) {
+                if topSafeAreaInset > 0 {
+                    let scrimHeight = topSafeAreaInset + 18
+                    ZStack(alignment: .top) {
+                        Rectangle()
+                            .fill(.ultraThinMaterial)
+                            .mask(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .black, location: 0.0),
+                                        .init(color: .black.opacity(0.88), location: 0.65),
+                                        .init(color: .clear, location: 1.0),
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+
+                        LinearGradient(
+                            stops: [
+                                .init(color: windowBackground.opacity(0.92), location: 0.0),
+                                .init(color: windowBackground.opacity(0.65), location: 0.68),
+                                .init(color: windowBackground.opacity(0.0), location: 1.0),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    }
+                    .frame(height: scrimHeight)
+                    .frame(maxWidth: .infinity)
+                    .ignoresSafeArea(edges: .top)
+                    .allowsHitTesting(false)
+                }
+            }
+    }
+}
+#endif

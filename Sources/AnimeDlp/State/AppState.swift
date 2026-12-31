@@ -35,7 +35,12 @@ enum HomeTab: String, CaseIterable, Identifiable {
 @MainActor
 final class AppState: ObservableObject {
     @Published var selectedTab: HomeTab = .catalog
-    @Published var navigationPath: [AppRoute] = []
+    @Published var tabPaths: [HomeTab: [AppRoute]] = [:]
+
+    var navigationPath: [AppRoute] {
+        get { tabPaths[selectedTab] ?? [] }
+        set { tabPaths[selectedTab] = newValue }
+    }
 
     @Published var showSettingsSheet: Bool = false
     @Published var showAboutSheet: Bool = false

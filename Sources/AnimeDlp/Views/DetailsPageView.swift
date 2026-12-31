@@ -118,7 +118,8 @@ struct DetailsPageView: View {
                 }
             }
         }
-        .navigationTitle(details?.title ?? initialItem.title)
+        .navigationTitle("")
+        .toolbarTitleDisplayMode(.inline)
         .background(themeManager.colors.viewBackground.ignoresSafeArea())
         .task(id: initialItem.id) {
             await loadAll()
@@ -143,6 +144,14 @@ struct DetailsPageView: View {
         return horizontalSizeClass == .compact || containerWidth < 560
         #else
         return containerWidth < 560
+        #endif
+    }
+
+    private var isMobileBottomTabBar: Bool {
+        #if os(iOS)
+        return horizontalSizeClass == .compact
+        #else
+        return false
         #endif
     }
 
@@ -559,46 +568,98 @@ struct DetailsPageView: View {
         .background(watched ? Color.green.opacity(0.06) : Color.clear)
     }
 
+    @ViewBuilder
     private func bottomActionBar(_ d: AnimeDetailsDTO) -> some View {
         let nextEp = nextPlayEpisode(d)
         let playTooltip = d.isMovie ? "Воспроизвести фильм" : "Воспроизвести (серия \(nextEp))"
 
-        return HStack(spacing: 12) {
-            if !isCompactLayout {
+        if isMobileBottomTabBar {
+            HStack(spacing: 12) {
                 Spacer()
-            }
 
-            Button {
-                playEpisode(d, episode: nextEp)
-            } label: {
-                Label("Воспроизвести", systemImage: "play.fill")
-                    .lineLimit(1)
-            }
-            .buttonStyle(GlassPillButtonStyle(fullWidth: isCompactLayout))
-            .disabled(d.translations.isEmpty)
-            .help(playTooltip)
+                Button {
+                    playEpisode(d, episode: nextEp)
+                } label: {
+                    Image(systemName: "play.fill")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(themeManager.colors.primaryText)
+                        .frame(width: 50, height: 50)
+                }
+                .buttonStyle(.plain)
+                .contentShape(.circle)
+                .glassEffect(themeManager.interactiveGlass, in: .circle)
+                .opacity(d.translations.isEmpty ? 0.45 : 1.0)
+                .disabled(d.translations.isEmpty)
+                .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
+                .help(playTooltip)
 
-            Button {
-                startDownloadFlow(d)
-            } label: {
-                Label("Скачать", systemImage: "arrow.down.circle.fill")
-                    .lineLimit(1)
-                    .frame(maxWidth: isCompactLayout ? .infinity : nil)
+                Button {
+                    startDownloadFlow(d)
+                } label: {
+                    Image(systemName: "arrow.down")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(
+                            themeManager.colors.isRainbowButton
+                                ? Color.white
+                                : themeManager.colors.accentForeground
+                        )
+                        .frame(width: 50, height: 50)
+                        .background {
+                            if themeManager.colors.isRainbowButton {
+                                Circle().fill(PaletteColorSpec.rainbowGradient)
+                            } else {
+                                Circle().fill(themeManager.colors.accent.opacity(0.92))
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .contentShape(.circle)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .opacity(d.translations.isEmpty ? 0.45 : 1.0)
+                .disabled(d.translations.isEmpty)
+                .shadow(color: .black.opacity(0.24), radius: 10, y: 4)
+                .help("Скачать")
             }
-            .buttonStyle(SuggestedPillButtonStyle())
-            .disabled(d.translations.isEmpty)
-        }
-        .padding(.horizontal, isCompactLayout ? 16 : 22)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity)
-        .background {
-            Rectangle()
-                .fill(themeManager.colors.windowBackground.opacity(0.88))
-                .glassEffect(themeManager.barGlass, in: .rect(cornerRadius: 0))
-                .ignoresSafeArea(edges: .bottom)
-        }
-        .overlay(alignment: .top) {
-            Divider().opacity(0.35)
+            .padding(.horizontal, 18)
+            .padding(.bottom, 10)
+        } else {
+            HStack(spacing: 12) {
+                if !isCompactLayout {
+                    Spacer()
+                }
+
+                Button {
+                    playEpisode(d, episode: nextEp)
+                } label: {
+                    Label("Воспроизвести", systemImage: "play.fill")
+                        .lineLimit(1)
+                }
+                .buttonStyle(GlassPillButtonStyle(fullWidth: isCompactLayout))
+                .disabled(d.translations.isEmpty)
+                .help(playTooltip)
+
+                Button {
+                    startDownloadFlow(d)
+                } label: {
+                    Label("Скачать", systemImage: "arrow.down.circle.fill")
+                        .lineLimit(1)
+                        .frame(maxWidth: isCompactLayout ? .infinity : nil)
+                }
+                .buttonStyle(SuggestedPillButtonStyle())
+                .disabled(d.translations.isEmpty)
+            }
+            .padding(.horizontal, isCompactLayout ? 16 : 22)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
+            .background {
+                Rectangle()
+                    .fill(themeManager.colors.windowBackground.opacity(0.88))
+                    .glassEffect(themeManager.barGlass, in: .rect(cornerRadius: 0))
+                    .ignoresSafeArea(edges: .bottom)
+            }
+            .overlay(alignment: .top) {
+                Divider().opacity(0.35)
+            }
         }
     }
 
