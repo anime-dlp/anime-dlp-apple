@@ -167,6 +167,17 @@ final class AppState: ObservableObject {
         return favoriteIds.contains(sid)
     }
 
+    func setFavoriteStatus(shikimoriId: String?, isFavorite: Bool) {
+        guard let sid = shikimoriId?.trimmingCharacters(in: .whitespacesAndNewlines), !sid.isEmpty else {
+            return
+        }
+        if isFavorite {
+            favoriteIds.insert(sid)
+        } else {
+            favoriteIds.remove(sid)
+        }
+    }
+
     func refreshFavoriteIds() {
         Task {
             let ids = await PythonBridge.shared.getFavoriteIds()

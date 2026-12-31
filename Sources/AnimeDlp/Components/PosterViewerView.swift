@@ -10,6 +10,7 @@ struct PosterViewerView: View {
     @State private var lastScale: CGFloat = 1.0
     @State private var offset: CGSize = .zero
     @State private var lastOffset: CGSize = .zero
+    @State private var shareButtonFrame: CGRect = .zero
 
     private let minScale: CGFloat = 1.0
     private let maxScale: CGFloat = 4.0
@@ -61,11 +62,9 @@ struct PosterViewerView: View {
 
             Spacer()
 
-            let swiftImage = Image(platformImage: image)
-            ShareLink(
-                item: swiftImage,
-                preview: SharePreview(title, image: swiftImage)
-            ) {
+            Button {
+                PlatformShare.share(items: [image], sourceRect: shareButtonFrame)
+            } label: {
                 Label("Поделиться", systemImage: "square.and.arrow.up")
                     .font(.callout.weight(.medium))
                     .foregroundStyle(.white)
@@ -75,6 +74,11 @@ struct PosterViewerView: View {
             .buttonStyle(.plain)
             .contentShape(.capsule)
             .glassEffect(.regular.tint(.white.opacity(0.14)).interactive(), in: .capsule)
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .global)
+            } action: { frame in
+                shareButtonFrame = frame
+            }
             .help("Поделиться постером")
 
             Button {

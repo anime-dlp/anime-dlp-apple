@@ -66,10 +66,14 @@ struct DetailsPageView: View {
     @State private var relatedItems: [RelatedAnimeDTO] = []
     @State private var selectedTranslationIdx: Int = 0
     @State private var checkedEpisodes: Set<Int> = []
-    @State private var isFavorite: Bool = false
+    @State private var shareButtonFrame: CGRect = .zero
     @State private var watchState: WatchStateDTO = WatchStateDTO(
         watchedEpisodes: [], positions: [:], formattedPositions: [:], isFullyWatched: false
     )
+
+    private var isFavorite: Bool {
+        appState.isFavorite(details?.shikimoriId ?? initialItem.shikimoriId)
+    }
 
     var body: some View {
         Group {
@@ -124,11 +128,6 @@ struct DetailsPageView: View {
         }
         .onChange(of: appState.watchHistoryGeneration) { _, _ in
             Task { await refreshWatchStateOnly() }
-        }
-        .onChange(of: appState.favoritesGeneration) { _, _ in
-            if let sid = details?.shikimoriId ?? initialItem.shikimoriId {
-                isFavorite = appState.isFavorite(sid)
-            }
         }
         .posterViewer(
             isPresented: $isPosterViewerPresented,
@@ -299,7 +298,9 @@ struct DetailsPageView: View {
                 .glassEffect(themeManager.interactiveGlass, in: .capsule)
                 .help("Открыть на Shikimori (\(shikiURLStr))")
 
-                ShareLink(item: shikiURL, subject: Text(d.title), message: Text(d.title)) {
+                Button {
+                    PlatformShare.share(items: [shikiURL], sourceRect: shareButtonFrame)
+                } label: {
                     Image(systemName: "square.and.arrow.up")
                         .font(.callout.weight(.semibold))
                         .foregroundStyle(themeManager.colors.primaryText)
@@ -308,6 +309,11 @@ struct DetailsPageView: View {
                 .buttonStyle(.plain)
                 .contentShape(.circle)
                 .glassEffect(themeManager.interactiveGlass, in: .circle)
+                .onGeometryChange(for: CGRect.self) { proxy in
+                    proxy.frame(in: .global)
+                } action: { frame in
+                    shareButtonFrame = frame
+                }
                 .help("Поделиться ссылкой на Shikimori")
             }
 
@@ -626,16 +632,10 @@ struct DetailsPageView: View {
     }
 
     private func toggleFavorite(_ d: AnimeDetailsDTO) {
-        Task {
-            do {
-                let fav = try await PythonBridge.shared.toggleFavorite(rawItemJson: d.rawItemJson)
-                isFavorite = fav
-                appState.notifyFavoritesChanged()
-                appState.showToast(fav ? "Добавлено в избранное" : "Удалено из избранного")
-            } catch {
-                appState.showToast("Ошибка избранного: \(error.localizedDescription)")
-            }
-        }
+        var enrichedDetails = d
+        enrichedDetails.watchState = watchState
+        let item = enrichedDetails.toEnrichedAnimeItem(fallback: initialItem)
+        appState.toggleFavorite(item)
     }
 
     private func playEpisode(_ d: AnimeDetailsDTO, episode: Int) {
@@ -695,7 +695,7 @@ struct DetailsPageView: View {
         do {
             let loaded = try await PythonBridge.shared.loadAnimeDetails(rawItemJson: initialItem.rawItemJson)
             details = loaded
-            isFavorite = loaded.isFavorite
+            appState.setFavoriteStatus(shikimoriId: loaded.shikimoriId, isFavorite: loaded.isFavorite)
             watchState = loaded.watchState
             if loaded.selectedTranslationIndex >= 0 && loaded.selectedTranslationIndex < loaded.translations.count {
                 selectedTranslationIdx = loaded.selectedTranslationIndex
