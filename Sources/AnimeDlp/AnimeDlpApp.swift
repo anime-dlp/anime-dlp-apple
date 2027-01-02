@@ -199,7 +199,7 @@ struct AnimeDlpApp: App {
                 }
                 .keyboardShortcut("1", modifiers: .command)
 
-                Button("Клипы") {
+                Button("Клипы β") {
                     appState.navigationPath.removeAll()
                     appState.selectedTab = .clips
                 }

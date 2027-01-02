@@ -17,7 +17,7 @@ enum HomeTab: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .catalog: return "Главное"
-        case .clips: return "Клипы"
+        case .clips: return "Клипы β"
         case .categories: return "Категории"
         case .favorites: return "Избранное"
         case .search: return "Поиск"

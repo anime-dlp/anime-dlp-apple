@@ -716,7 +716,7 @@ struct DetailsPageView: View {
         Button {
             openAnimeClips(d)
         } label: {
-            Label("Клипы", systemImage: "play.square.stack")
+            Label("Клипы β", systemImage: "play.square.stack")
                 .lineLimit(1)
         }
         .buttonStyle(GlassPillButtonStyle(fullWidth: fullWidth))

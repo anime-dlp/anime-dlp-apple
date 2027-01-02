@@ -185,7 +185,7 @@ struct SettingsSheetView: View {
 
                     // 3. Клипы
                     settingsSection(
-                        title: "Клипы",
+                        title: "Клипы β",
                         subtitle: "Поведение вертикальной ленты коротких отрывков"
                     ) {
                         HStack {
