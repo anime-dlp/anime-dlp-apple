@@ -141,8 +141,10 @@ struct ClipsTabView: View {
                                 #endif
                             }
                             .contentMargins(.all, 0, for: .scrollContent)
-                            .scrollTargetBehavior(.paging)
-                            .scrollPosition(id: $viewModel.activeClipId)
+                            .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
+                            .scrollPosition(id: $viewModel.activeClipId, anchor: .top)
+                            .frame(width: scrollSize.width, height: scrollSize.height)
+                            .clipped()
                             .onChange(of: scenePhase) { _, phase in
                                 if phase == .active {
                                     resnapToken &+= 1
