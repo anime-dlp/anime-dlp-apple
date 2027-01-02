@@ -814,11 +814,16 @@ final class PythonBridge: @unchecked Sendable {
         }
     }
 
-    func nextShortsBatch(sessionId: Int, count: Int = 3) async throws -> [ShortsClipDTO] {
+    func nextShortsBatch(
+        sessionId: Int,
+        count: Int = 1,
+        preferredQuality: Int? = nil
+    ) async throws -> [ShortsClipDTO] {
         try await runAsync {
             try self.withGIL { bridge in
+                let qArg: PythonConvertible = preferredQuality ?? Python.None
                 let res = try bridge.next_shorts_batch.throwing.dynamicallyCall(
-                    withArguments: sessionId, count
+                    withArguments: sessionId, count, qArg
                 )
                 return try self.decodeJSON([ShortsClipDTO].self, from: res)
             }

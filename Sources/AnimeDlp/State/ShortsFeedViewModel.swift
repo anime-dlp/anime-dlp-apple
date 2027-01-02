@@ -8,17 +8,22 @@ final class ShortsFeedViewModel: ObservableObject {
     @Published var activeClipId: String?
     @Published private(set) var isInitialLoading: Bool = false
     @Published private(set) var isLoadingMore: Bool = false
+    @Published private(set) var isAcceleratedMode: Bool = false
     @Published private(set) var errorMessage: String?
     @Published private(set) var topicMetaBySid: [String: ShikimoriTopicMetaDTO] = [:]
 
     let playerPool = ShortsPlayerPool()
 
+    private let targetBufferAhead: Int = 4
+    private let highQuality: Int = 720
+    private let fastQuality: Int = 360
+
     private var sessionId: Int?
     private var isStarting: Bool = false
     private var isAllowedToPlay: Bool = true
     private var autoAdvance: Bool = true
-    private var preferredQuality: Int = 720
     private var loadGeneration: Int = 0
+    private var refillTask: Task<Void, Never>?
     private var fetchedTopicMetaSids: Set<String> = []
     private var feedbackSentForClip: Set<String> = []
 
@@ -32,6 +37,9 @@ final class ShortsFeedViewModel: ObservableObject {
         playerPool.onSlotDeactivated = { [weak self] clipId, watched, duration in
             self?.handleImplicitWatchFeedback(clipId: clipId, watched: watched, duration: duration)
         }
+        playerPool.onSlotReady = { [weak self] clipId in
+            self?.handleSlotReady(clipId: clipId)
+        }
     }
 
     var activeIndex: Int? {
@@ -42,6 +50,17 @@ final class ShortsFeedViewModel: ObservableObject {
     var activeClip: ShortsClipDTO? {
         guard let idx = activeIndex else { return nil }
         return clips[idx]
+    }
+
+    var remainingAhead: Int {
+        guard !clips.isEmpty, let idx = activeIndex else { return 0 }
+        return max(0, clips.count - 1 - idx)
+    }
+
+    /// Ускоренный режим включается, когда лента пуста либо проигрывается
+    /// последний / предпоследний предзагруженный клип (`remainingAhead <= 1`).
+    var isLowBufferRush: Bool {
+        clips.isEmpty || remainingAhead <= 1
     }
 
     var canGoPrevious: Bool {
@@ -58,9 +77,7 @@ final class ShortsFeedViewModel: ObservableObject {
         self.autoAdvance = autoAdvance
         self.isAllowedToPlay = allowedToPlay
         if allowedToPlay {
-            if let idx = activeIndex {
-                playerPool.updateWindow(clips: clips, activeIndex: idx, allowedToPlay: true)
-            }
+            syncPlayerWindowAndUpgrades()
         } else {
             playerPool.pauseForBackground()
         }
@@ -74,9 +91,13 @@ final class ShortsFeedViewModel: ObservableObject {
     func restartFeed() {
         loadGeneration &+= 1
         let gen = loadGeneration
+        refillTask?.cancel()
+        refillTask = nil
+
         isStarting = true
         isInitialLoading = true
         isLoadingMore = false
+        isAcceleratedMode = true
         errorMessage = nil
 
         let oldSession = sessionId
@@ -92,32 +113,35 @@ final class ShortsFeedViewModel: ObservableObject {
             }
             do {
                 let initDTO = try await PythonBridge.shared.createShortsSession(
-                    preferredQuality: preferredQuality
+                    preferredQuality: highQuality
                 )
                 guard gen == self.loadGeneration else {
                     await PythonBridge.shared.closeShortsSession(sessionId: initDTO.sessionId)
                     return
                 }
                 self.sessionId = initDTO.sessionId
+
+                // Стартуем потоково: сразу запрашиваем 1-й клип в ускоренном качестве
                 let firstBatch = try await PythonBridge.shared.nextShortsBatch(
                     sessionId: initDTO.sessionId,
-                    count: 4
+                    count: 1,
+                    preferredQuality: fastQuality
                 )
                 guard gen == self.loadGeneration else { return }
                 self.isStarting = false
                 self.isInitialLoading = false
-                if firstBatch.isEmpty {
+
+                guard let first = firstBatch.first else {
                     self.errorMessage = "Не удалось подобрать клипы. Попробуйте обновить ленту."
                     return
                 }
-                self.clips = firstBatch
-                self.activeClipId = firstBatch.first?.clipId
-                self.playerPool.updateWindow(
-                    clips: self.clips,
-                    activeIndex: 0,
-                    allowedToPlay: self.isAllowedToPlay
-                )
+
+                self.clips = [first]
+                self.activeClipId = first.clipId
+                self.syncPlayerWindowAndUpgrades()
                 self.prefetchTopicMetaAround(index: 0)
+                // Сразу добираем оставшийся буфер по одному в фоне
+                self.ensureBufferFilled()
             } catch {
                 guard gen == self.loadGeneration else { return }
                 self.isStarting = false
@@ -131,46 +155,86 @@ final class ShortsFeedViewModel: ObservableObject {
         guard let newClipId,
               let idx = clips.firstIndex(where: { $0.clipId == newClipId }) else { return }
 
+        syncPlayerWindowAndUpgrades()
+        prefetchTopicMetaAround(index: idx)
+        ensureBufferFilled()
+    }
+
+    private func handleSlotReady(clipId: String) {
+        guard activeClipId == clipId, !isLowBufferRush, let idx = activeIndex else { return }
+        playerPool.upgradeUpcomingSlotsIfNeeded(
+            clips: clips,
+            activeIndex: idx,
+            targetQuality: highQuality
+        )
+    }
+
+    private func syncPlayerWindowAndUpgrades() {
+        let rush = isLowBufferRush
+        isAcceleratedMode = rush
+        guard let idx = activeIndex else { return }
         playerPool.updateWindow(
             clips: clips,
             activeIndex: idx,
-            allowedToPlay: isAllowedToPlay
+            allowedToPlay: isAllowedToPlay,
+            isLowBufferRush: rush,
+            preferredQuality: highQuality
         )
-        prefetchTopicMetaAround(index: idx)
-
-        let remaining = clips.count - 1 - idx
-        if remaining <= 3 {
-            loadMoreIfNeeded()
-        }
     }
 
-    func loadMoreIfNeeded(minCount: Int = 3) {
-        guard let sessionId, !isLoadingMore, !isInitialLoading else { return }
+    /// Потоковый конвейер: забирает строго по 1 клипу до достижения `targetBufferAhead`.
+    /// Пока `remainingAhead <= 1` — ускоренный режим (`360p`), далее — снова `720p` + фоновый апгрейд.
+    func ensureBufferFilled() {
+        guard sessionId != nil, !isInitialLoading else { return }
+        if let existing = refillTask, !existing.isCancelled {
+            return
+        }
         let gen = loadGeneration
         isLoadingMore = true
-        Task {
-            do {
-                let batch = try await PythonBridge.shared.nextShortsBatch(
-                    sessionId: sessionId,
-                    count: minCount
-                )
-                guard gen == self.loadGeneration else { return }
-                let existingIds = Set(self.clips.map(\.clipId))
-                let uniqueNew = batch.filter { !existingIds.contains($0.clipId) }
-                if !uniqueNew.isEmpty {
-                    self.clips.append(contentsOf: uniqueNew)
-                    if let idx = self.activeIndex {
-                        self.playerPool.updateWindow(
-                            clips: self.clips,
-                            activeIndex: idx,
-                            allowedToPlay: self.isAllowedToPlay
-                        )
-                    }
+
+        refillTask = Task { [weak self] in
+            defer {
+                Task { @MainActor [weak self] in
+                    guard let self, gen == self.loadGeneration else { return }
+                    self.refillTask = nil
+                    self.isLoadingMore = false
+                    self.isAcceleratedMode = self.isLowBufferRush
+                    self.syncPlayerWindowAndUpgrades()
                 }
-                self.isLoadingMore = false
-            } catch {
-                guard gen == self.loadGeneration else { return }
-                self.isLoadingMore = false
+            }
+
+            while !Task.isCancelled {
+                guard let self, gen == self.loadGeneration, let sid = self.sessionId else {
+                    break
+                }
+                let ahead = self.remainingAhead
+                if ahead >= self.targetBufferAhead {
+                    break
+                }
+
+                let rush = (ahead <= 1)
+                self.isAcceleratedMode = rush
+                let reqQuality = rush ? self.fastQuality : self.highQuality
+
+                do {
+                    let batch = try await PythonBridge.shared.nextShortsBatch(
+                        sessionId: sid,
+                        count: 1,
+                        preferredQuality: reqQuality
+                    )
+                    guard !Task.isCancelled, gen == self.loadGeneration else { break }
+                    guard let nextClip = batch.first else { break }
+
+                    if !self.clips.contains(where: { $0.clipId == nextClip.clipId }) {
+                        self.clips.append(nextClip)
+                        if self.activeClipId == nil {
+                            self.activeClipId = nextClip.clipId
+                        }
+                        self.syncPlayerWindowAndUpgrades()
+                    }
+                } catch {
+                    break
+                }
             }
         }
     }
@@ -183,7 +247,7 @@ final class ShortsFeedViewModel: ObservableObject {
                 activeClipId = clips[nextIdx].clipId
             }
         } else {
-            loadMoreIfNeeded(minCount: 3)
+            ensureBufferFilled()
         }
     }
 
@@ -200,7 +264,7 @@ final class ShortsFeedViewModel: ObservableObject {
             if canGoNext {
                 goNext()
             } else {
-                loadMoreIfNeeded(minCount: 3)
+                ensureBufferFilled()
                 playerPool.slots[clipId]?.restartClip(autoPlay: true)
             }
         } else {
@@ -219,9 +283,10 @@ final class ShortsFeedViewModel: ObservableObject {
                 activeClipId = last.clipId
             } else {
                 activeClipId = nil
-                loadMoreIfNeeded(minCount: 3)
             }
         }
+        syncPlayerWindowAndUpgrades()
+        ensureBufferFilled()
     }
 
     func toggleLike(for clipId: String) {
@@ -265,11 +330,14 @@ final class ShortsFeedViewModel: ObservableObject {
                 self.clips[idx].reaction = result.reaction
             }
             if refillTail, let actIdx = self.activeIndex {
+                self.refillTask?.cancel()
+                self.refillTask = nil
                 let keepUntil = min(self.clips.count, actIdx + 2)
                 if keepUntil < self.clips.count {
                     self.clips.removeSubrange(keepUntil..<self.clips.count)
                 }
-                self.loadMoreIfNeeded(minCount: 4)
+                self.syncPlayerWindowAndUpgrades()
+                self.ensureBufferFilled()
             }
         }
     }
@@ -338,6 +406,8 @@ final class ShortsFeedViewModel: ObservableObject {
     }
 
     func shutdown() {
+        refillTask?.cancel()
+        refillTask = nil
         playerPool.teardownAll()
         if let sid = sessionId {
             sessionId = nil

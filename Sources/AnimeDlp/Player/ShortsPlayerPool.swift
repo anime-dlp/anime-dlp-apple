@@ -22,6 +22,8 @@ final class ShortsPlayerSlot: ObservableObject, Identifiable {
     @Published private(set) var effectiveEndSec: Double
     @Published private(set) var relativePosition: Double = 0.0
     @Published private(set) var activeQuality: Int
+    @Published private(set) var hasBeenPlayed: Bool = false
+    @Published private(set) var userLockedQuality: Bool = false
 
     var clipDuration: Double {
         max(1.0, effectiveEndSec - effectiveStartSec)
@@ -29,11 +31,13 @@ final class ShortsPlayerSlot: ObservableObject, Identifiable {
 
     var onReachedClipEnd: ((String) -> Void)?
     var onInvalidShort: ((String) -> Void)?
+    var onBecameReady: ((String) -> Void)?
 
     private var wantPlaying: Bool = false
     private var didPrepare: Bool = false
     private var didAttemptHLSFallback: Bool = false
     private var isSeeking: Bool = false
+    private var isUpgradingQuality: Bool = false
     private var loadGeneration: Int = 0
     private var watchedAccumulated: Double = 0.0
     private var lastTickWallTime: Date?
@@ -43,6 +47,9 @@ final class ShortsPlayerSlot: ObservableObject, Identifiable {
     private var timeControlObs: NSKeyValueObservation?
     private var timeObserverToken: Any?
     private var prepareTask: Task<Void, Never>?
+    private var shadowUpgradeTask: Task<Void, Never>?
+    private var shadowStatusObs: NSKeyValueObservation?
+    private var shadowItem: AVPlayerItem?
 
     init(clip: ShortsClipDTO) {
         self.id = clip.clipId
@@ -102,10 +109,19 @@ final class ShortsPlayerSlot: ObservableObject, Identifiable {
         lastTickWallTime = nil
     }
 
-    func prepare(isMuted: Bool, forceURLString: String? = nil, isHLSFallback: Bool = false) {
+    func prepare(
+        isMuted: Bool,
+        targetQuality: Int? = nil,
+        fastMode: Bool = false,
+        forceURLString: String? = nil,
+        isHLSFallback: Bool = false
+    ) {
         if didPrepare && forceURLString == nil {
             player.isMuted = isMuted
             return
+        }
+        if !didPrepare && forceURLString == nil && !userLockedQuality, let targetQuality {
+            activeQuality = clip.bestQuality(upTo: targetQuality)
         }
         didPrepare = true
         player.isMuted = isMuted
@@ -113,6 +129,7 @@ final class ShortsPlayerSlot: ObservableObject, Identifiable {
             didAttemptHLSFallback = false
         }
 
+        cancelBackgroundUpgrade()
         loadGeneration &+= 1
         let gen = loadGeneration
         prepareTask?.cancel()
@@ -158,7 +175,7 @@ final class ShortsPlayerSlot: ObservableObject, Identifiable {
             }
 
             let item = AVPlayerItem(asset: asset)
-            item.preferredForwardBufferDuration = 15.0
+            item.preferredForwardBufferDuration = fastMode ? 6.0 : 15.0
 
             self.itemStatusObs = item.observe(\.status, options: [.initial, .new]) { [weak self] observed, _ in
                 Task { @MainActor [weak self] in
@@ -171,7 +188,12 @@ final class ShortsPlayerSlot: ObservableObject, Identifiable {
                         if !self.didAttemptHLSFallback && !fallbackHLS.isEmpty && urlStr != fallbackHLS {
                             self.didAttemptHLSFallback = true
                             self.didPrepare = false
-                            self.prepare(isMuted: self.player.isMuted, forceURLString: fallbackHLS, isHLSFallback: true)
+                            self.prepare(
+                                isMuted: self.player.isMuted,
+                                fastMode: fastMode,
+                                forceURLString: fallbackHLS,
+                                isHLSFallback: true
+                            )
                         } else {
                             self.isBuffering = false
                             self.errorMessage = observed.error?.localizedDescription ?? "Не удалось загрузить видео"
@@ -186,6 +208,138 @@ final class ShortsPlayerSlot: ObservableObject, Identifiable {
 
             self.player.replaceCurrentItem(with: item)
         }
+    }
+
+    /// Фоновый апгрейд качества для уже предзагруженного, но ещё не проигранного клипа.
+    /// Использует `asset.load(.isPlayable, .duration, .tracks)` чтобы гарантированно
+    /// подготовить ресурс без привязки к активному `AVPlayer` и не трогать рабочий `360p` поток при сбое.
+    func upgradeQualityInBackground(to targetQuality: Int) {
+        guard !hasBeenPlayed,
+              !userLockedQuality,
+              !wantPlaying,
+              !isUpgradingQuality,
+              errorMessage == nil else {
+            return
+        }
+
+        let resolvedQ = clip.bestQuality(upTo: targetQuality)
+        guard resolvedQ > activeQuality else { return }
+
+        // Если слот ещё не был догружен в низком качестве — просто перезапускаем подготовку в высоком.
+        if !isReady {
+            didPrepare = false
+            didAttemptHLSFallback = false
+            prepare(isMuted: player.isMuted, targetQuality: resolvedQ, fastMode: false)
+            return
+        }
+
+        guard let urlStr = clip.streamUrls[String(resolvedQ)] ?? clip.hlsUrls[String(resolvedQ)],
+              let url = URL(string: urlStr) else {
+            return
+        }
+
+        isUpgradingQuality = true
+        let gen = loadGeneration
+        let headers = PythonBridge.shared.metadata?.headers ?? [:]
+        let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+
+        shadowUpgradeTask?.cancel()
+        shadowUpgradeTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let (playable, cmDur, _) = try await asset.load(.isPlayable, .duration, .tracks)
+                guard !Task.isCancelled,
+                      gen == self.loadGeneration,
+                      playable,
+                      !self.hasBeenPlayed,
+                      !self.wantPlaying,
+                      !self.userLockedQuality else {
+                    self.isUpgradingQuality = false
+                    return
+                }
+
+                let realDur = cmDur.seconds
+                if realDur.isFinite && realDur > 0 && realDur < kMinValidEpisodeSeconds {
+                    self.isUpgradingQuality = false
+                    return
+                }
+
+                let candidate = AVPlayerItem(asset: asset)
+                candidate.preferredForwardBufferDuration = 15.0
+                self.shadowItem = candidate
+
+                self.shadowStatusObs?.invalidate()
+                self.shadowStatusObs = candidate.observe(\.status, options: [.initial, .new]) { [weak self] observed, _ in
+                    Task { @MainActor [weak self] in
+                        guard let self, gen == self.loadGeneration, self.shadowItem === observed else { return }
+                        if observed.status == .failed {
+                            self.cancelBackgroundUpgrade()
+                        }
+                    }
+                }
+
+                // Подменяем только пока слот не проигрывается пользователем
+                self.itemStatusObs?.invalidate()
+                self.itemStatusObs = nil
+                self.activeQuality = resolvedQ
+                if realDur.isFinite && realDur > 0 {
+                    self.clampWindow(toRealDuration: realDur)
+                }
+
+                let target = CMTime(seconds: self.effectiveStartSec, preferredTimescale: 600)
+                let tol = CMTime(seconds: 0.5, preferredTimescale: 600)
+                self.player.replaceCurrentItem(with: candidate)
+                self.shadowStatusObs?.invalidate()
+                self.shadowStatusObs = nil
+                self.shadowItem = nil
+
+                self.itemStatusObs = candidate.observe(\.status, options: [.initial, .new]) { [weak self] observed, _ in
+                    Task { @MainActor [weak self] in
+                        guard let self, gen == self.loadGeneration else { return }
+                        switch observed.status {
+                        case .readyToPlay:
+                            self.isSeeking = true
+                            self.player.seek(to: target, toleranceBefore: tol, toleranceAfter: tol) { [weak self] _ in
+                                Task { @MainActor [weak self] in
+                                    guard let self, gen == self.loadGeneration else { return }
+                                    self.isSeeking = false
+                                    self.isUpgradingQuality = false
+                                    self.isReady = true
+                                    self.isBuffering = false
+                                    self.relativePosition = 0.0
+                                    if self.wantPlaying {
+                                        self.player.play()
+                                    }
+                                }
+                            }
+                        case .failed:
+                            let fallbackLow = self.clip.lowestQuality
+                            self.isUpgradingQuality = false
+                            if fallbackLow < resolvedQ {
+                                self.activeQuality = fallbackLow
+                                self.didPrepare = false
+                                self.prepare(isMuted: self.player.isMuted, targetQuality: fallbackLow, fastMode: true)
+                            }
+                        case .unknown:
+                            break
+                        @unknown default:
+                            break
+                        }
+                    }
+                }
+            } catch {
+                self.cancelBackgroundUpgrade()
+            }
+        }
+    }
+
+    func cancelBackgroundUpgrade() {
+        shadowUpgradeTask?.cancel()
+        shadowUpgradeTask = nil
+        shadowStatusObs?.invalidate()
+        shadowStatusObs = nil
+        shadowItem = nil
+        isUpgradingQuality = false
     }
 
     private func clampWindow(toRealDuration realDur: Double) {
@@ -220,6 +374,7 @@ final class ShortsPlayerSlot: ObservableObject, Identifiable {
                 self.isReady = true
                 self.isBuffering = false
                 self.relativePosition = 0.0
+                self.onBecameReady?(self.id)
                 if self.wantPlaying {
                     self.player.play()
                 }
@@ -227,12 +382,14 @@ final class ShortsPlayerSlot: ObservableObject, Identifiable {
         }
     }
 
-    func activate(isMuted: Bool) {
+    func activate(isMuted: Bool, targetQuality: Int? = nil, fastMode: Bool = false) {
+        cancelBackgroundUpgrade()
         wantPlaying = true
+        hasBeenPlayed = true
         player.isMuted = isMuted
         endFiredForCurrentPass = false
         if !didPrepare {
-            prepare(isMuted: isMuted)
+            prepare(isMuted: isMuted, targetQuality: targetQuality, fastMode: fastMode)
             return
         }
         if isReady {
@@ -261,6 +418,7 @@ final class ShortsPlayerSlot: ObservableObject, Identifiable {
             pause()
         } else {
             wantPlaying = true
+            hasBeenPlayed = true
             endFiredForCurrentPass = false
             if isReady {
                 let cur = player.currentTime().seconds
@@ -276,6 +434,9 @@ final class ShortsPlayerSlot: ObservableObject, Identifiable {
     func restartClip(autoPlay: Bool = true) {
         endFiredForCurrentPass = false
         wantPlaying = autoPlay
+        if autoPlay {
+            hasBeenPlayed = true
+        }
         relativePosition = 0.0
         guard player.currentItem != nil else {
             prepare(isMuted: player.isMuted)
@@ -317,16 +478,19 @@ final class ShortsPlayerSlot: ObservableObject, Identifiable {
 
     func switchQuality(_ quality: Int) {
         guard quality != activeQuality else { return }
+        userLockedQuality = true
+        cancelBackgroundUpgrade()
         activeQuality = quality
         let wasPlaying = wantPlaying
         didPrepare = false
         didAttemptHLSFallback = false
         let newURL = clip.streamUrls[String(quality)] ?? clip.hlsUrls[String(quality)] ?? clip.streamUrl
-        prepare(isMuted: player.isMuted, forceURLString: newURL)
+        prepare(isMuted: player.isMuted, targetQuality: quality, fastMode: false, forceURLString: newURL)
         wantPlaying = wasPlaying
     }
 
     func retry() {
+        cancelBackgroundUpgrade()
         didPrepare = false
         didAttemptHLSFallback = false
         wantPlaying = true
@@ -363,6 +527,7 @@ final class ShortsPlayerSlot: ObservableObject, Identifiable {
     }
 
     func teardown() {
+        cancelBackgroundUpgrade()
         loadGeneration &+= 1
         prepareTask?.cancel()
         prepareTask = nil
@@ -393,6 +558,7 @@ final class ShortsPlayerPool: ObservableObject {
     var onClipEnded: ((String) -> Void)?
     var onInvalidShort: ((String) -> Void)?
     var onSlotDeactivated: ((String, Double, Double) -> Void)?
+    var onSlotReady: ((String) -> Void)?
 
     private var activeClipId: String?
     private var isAllowedToPlay: Bool = true
@@ -408,11 +574,20 @@ final class ShortsPlayerPool: ObservableObject {
         created.onInvalidShort = { [weak self] id in
             self?.onInvalidShort?(id)
         }
+        created.onBecameReady = { [weak self] id in
+            self?.onSlotReady?(id)
+        }
         slots[clip.clipId] = created
         return created
     }
 
-    func updateWindow(clips: [ShortsClipDTO], activeIndex: Int, allowedToPlay: Bool) {
+    func updateWindow(
+        clips: [ShortsClipDTO],
+        activeIndex: Int,
+        allowedToPlay: Bool,
+        isLowBufferRush: Bool,
+        preferredQuality: Int
+    ) {
         self.isAllowedToPlay = allowedToPlay
         guard activeIndex >= 0, activeIndex < clips.count else { return }
 
@@ -437,23 +612,55 @@ final class ShortsPlayerPool: ObservableObject {
             let clip = clips[idx]
             keepIds.insert(clip.clipId)
             let s = slot(for: clip)
+            let targetQ = isLowBufferRush ? clip.lowestQuality : preferredQuality
+
             if idx == activeIndex {
-                s.prepare(isMuted: isMuted)
+                s.prepare(isMuted: isMuted, targetQuality: targetQ, fastMode: isLowBufferRush)
                 if allowedToPlay {
-                    s.activate(isMuted: isMuted)
+                    s.activate(isMuted: isMuted, targetQuality: targetQ, fastMode: isLowBufferRush)
                 } else {
                     s.pause()
                 }
             } else {
                 s.pause()
-                s.prepare(isMuted: isMuted)
+                s.prepare(isMuted: isMuted, targetQuality: targetQ, fastMode: isLowBufferRush)
             }
+        }
+
+        // Если запас восстановился и активный клип готов — апгрейдим непроигранные будущие слоты до 720p
+        if !isLowBufferRush, slots[newActiveId]?.isReady == true {
+            upgradeUpcomingSlotsIfNeeded(
+                clips: clips,
+                activeIndex: activeIndex,
+                targetQuality: preferredQuality
+            )
         }
 
         // Выгружаем слоты за пределами окна ±2 для освобождения аппаратных декодеров
         for (id, s) in slots where !keepIds.contains(id) {
             s.teardown()
             slots.removeValue(forKey: id)
+        }
+    }
+
+    func upgradeUpcomingSlotsIfNeeded(
+        clips: [ShortsClipDTO],
+        activeIndex: Int,
+        targetQuality: Int
+    ) {
+        let startIdx = activeIndex + 1
+        let upper = min(clips.count - 1, activeIndex + 2)
+        guard startIdx <= upper else { return }
+
+        for idx in startIdx...upper {
+            let clip = clips[idx]
+            guard let s = slots[clip.clipId],
+                  !s.hasBeenPlayed,
+                  !s.userLockedQuality,
+                  s.activeQuality < clip.bestQuality(upTo: targetQuality) else {
+                continue
+            }
+            s.upgradeQualityInBackground(to: targetQuality)
         }
     }
 

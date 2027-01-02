@@ -853,6 +853,7 @@ def create_shorts_session(preferred_quality: int = 720) -> str:
 
     global _next_shorts_id
     session = ShortsFeedSession(preferred_quality=int(preferred_quality))
+    session.warm_up()
     with _shorts_lock:
         sid = _next_shorts_id
         _next_shorts_id += 1
@@ -860,12 +861,17 @@ def create_shorts_session(preferred_quality: int = 720) -> str:
     return json.dumps({"session_id": sid}, ensure_ascii=False)
 
 
-def next_shorts_batch(session_id: int, count: int = 3) -> str:
+def next_shorts_batch(
+    session_id: int,
+    count: int = 1,
+    preferred_quality: int | None = None,
+) -> str:
     with _shorts_lock:
         session = _shorts_sessions.get(int(session_id))
     if session is None:
         return "[]"
-    batch = session.next_batch(count=int(count))
+    pref_q = int(preferred_quality) if preferred_quality is not None else None
+    batch = session.next_batch(count=int(count), preferred_quality=pref_q)
     return json.dumps(batch, ensure_ascii=False)
 
 

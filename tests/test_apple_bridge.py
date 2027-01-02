@@ -199,8 +199,10 @@ class AppleBridgeTests(unittest.TestCase):
 
         with patch("anime_dlp.core.shorts.ShortsFeedSession", return_value=fake_session):
             init = json.loads(macos_bridge.create_shorts_session(720))
+            fake_session.warm_up.assert_called_once()
             sid = init["session_id"]
-            batch = json.loads(macos_bridge.next_shorts_batch(sid, 1))
+            batch = json.loads(macos_bridge.next_shorts_batch(sid, 1, 360))
+            fake_session.next_batch.assert_called_once_with(count=1, preferred_quality=360)
             self.assertEqual(batch[0]["clip_id"], "c1")
             fb = json.loads(macos_bridge.record_shorts_feedback(sid, "c1", "like", 40.0, 90.0))
             self.assertTrue(fb["ok"])

@@ -686,6 +686,15 @@ struct ShortsClipDTO: Codable, Hashable, Identifiable {
         isMovie ? "Фильм" : "Серия \(episode)"
     }
 
+    var lowestQuality: Int {
+        qualities.min() ?? pickedQuality
+    }
+
+    func bestQuality(upTo preferred: Int) -> Int {
+        let candidates = qualities.filter { $0 <= preferred }
+        return candidates.max() ?? lowestQuality
+    }
+
     var resolvedShikimoriURL: URL? {
         if let shikimoriUrl, !shikimoriUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            let url = URL(string: shikimoriUrl.trimmingCharacters(in: .whitespacesAndNewlines)) {
