@@ -435,7 +435,7 @@ private extension View {
     @ViewBuilder
     func adaptiveTabBarMinimize() -> some View {
         #if os(iOS)
-        self.tabBarMinimizeBehavior(.onScrollDown)
+        self.tabBarMinimizeBehavior(.never)
         #else
         self
         #endif
