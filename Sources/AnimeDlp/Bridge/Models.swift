@@ -341,12 +341,37 @@ struct SettingsDTO: Codable, Equatable {
     var palette: String
     var downloadDir: String
     var askDownloadFolder: Bool
+    var clipsAutoAdvance: Bool
+
+    init(
+        theme: String,
+        palette: String,
+        downloadDir: String,
+        askDownloadFolder: Bool,
+        clipsAutoAdvance: Bool = true
+    ) {
+        self.theme = theme
+        self.palette = palette
+        self.downloadDir = downloadDir
+        self.askDownloadFolder = askDownloadFolder
+        self.clipsAutoAdvance = clipsAutoAdvance
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.theme = try container.decode(String.self, forKey: .theme)
+        self.palette = try container.decode(String.self, forKey: .palette)
+        self.downloadDir = try container.decode(String.self, forKey: .downloadDir)
+        self.askDownloadFolder = try container.decode(Bool.self, forKey: .askDownloadFolder)
+        self.clipsAutoAdvance = try container.decodeIfPresent(Bool.self, forKey: .clipsAutoAdvance) ?? true
+    }
 
     enum CodingKeys: String, CodingKey {
         case theme
         case palette
         case downloadDir = "download_dir"
         case askDownloadFolder = "ask_download_folder"
+        case clipsAutoAdvance = "clips_auto_advance"
     }
 }
 
@@ -517,6 +542,189 @@ struct ShikimoriReviewsPageDTO: Codable {
         case hasNext = "has_next"
         case reviews
     }
+}
+
+// MARK: - Shikimori Comments (Topic discussions)
+
+struct ShikimoriTopicMetaDTO: Codable, Hashable {
+    let topicId: Int?
+    let commentsCount: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case topicId = "topic_id"
+        case commentsCount = "comments_count"
+    }
+}
+
+struct ShikimoriCommentDTO: Codable, Hashable, Identifiable {
+    let id: String
+    let author: String
+    let avatarUrl: String?
+    let createdAt: String
+    let createdAtIso: String
+    let body: String
+    let isOfftopic: Bool
+    let isSummary: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case author
+        case avatarUrl = "avatar_url"
+        case createdAt = "created_at"
+        case createdAtIso = "created_at_iso"
+        case body
+        case isOfftopic = "is_offtopic"
+        case isSummary = "is_summary"
+    }
+}
+
+struct ShikimoriCommentsPageDTO: Codable {
+    let topicId: Int?
+    let totalCount: Int?
+    let page: Int
+    let hasNext: Bool
+    let comments: [ShikimoriCommentDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case topicId = "topic_id"
+        case totalCount = "total_count"
+        case page
+        case hasNext = "has_next"
+        case comments
+    }
+}
+
+// MARK: - Clips (Shorts)
+
+struct ShortsSessionInitDTO: Codable {
+    let sessionId: Int
+
+    enum CodingKeys: String, CodingKey {
+        case sessionId = "session_id"
+    }
+}
+
+struct ShortsClipDTO: Codable, Hashable, Identifiable {
+    var id: String { clipId }
+    let clipId: String
+    let shikimoriId: String
+    let title: String
+    let titleOrig: String?
+    let year: Int?
+    let score: Double?
+    let status: String
+    let kind: String
+    let genres: [String]
+    let studios: [String]
+    let relatedCount: Int
+    let posterUrl: String?
+    let shikimoriUrl: String?
+    let episode: Int
+    let seriesCount: Int
+    let translationId: String
+    let translationName: String
+    let translationType: String
+    let translationRawJson: String
+    let qualities: [Int]
+    let pickedQuality: Int
+    let streamUrl: String
+    let hlsUrl: String
+    let supportsMp4: Bool
+    let streamUrls: [String: String]
+    let hlsUrls: [String: String]
+    let startSec: Int
+    let endSec: Int
+    let clipDuration: Int
+    let estEpisodeDuration: Int
+    let skipSegments: [[Int]]
+    var reaction: String?
+    var isFavorite: Bool
+    let rawItemJson: String
+
+    enum CodingKeys: String, CodingKey {
+        case clipId = "clip_id"
+        case shikimoriId = "shikimori_id"
+        case title
+        case titleOrig = "title_orig"
+        case year
+        case score
+        case status
+        case kind
+        case genres
+        case studios
+        case relatedCount = "related_count"
+        case posterUrl = "poster_url"
+        case shikimoriUrl = "shikimori_url"
+        case episode
+        case seriesCount = "series_count"
+        case translationId = "translation_id"
+        case translationName = "translation_name"
+        case translationType = "translation_type"
+        case translationRawJson = "translation_raw_json"
+        case qualities
+        case pickedQuality = "picked_quality"
+        case streamUrl = "stream_url"
+        case hlsUrl = "hls_url"
+        case supportsMp4 = "supports_mp4"
+        case streamUrls = "stream_urls"
+        case hlsUrls = "hls_urls"
+        case startSec = "start_sec"
+        case endSec = "end_sec"
+        case clipDuration = "clip_duration"
+        case estEpisodeDuration = "est_episode_duration"
+        case skipSegments = "skip_segments"
+        case reaction
+        case isFavorite = "is_favorite"
+        case rawItemJson = "raw_item_json"
+    }
+
+    var isMovie: Bool {
+        kind == "movie" || episode == 0
+    }
+
+    var episodeLabel: String {
+        isMovie ? "Фильм" : "Серия \(episode)"
+    }
+
+    var resolvedShikimoriURL: URL? {
+        if let shikimoriUrl, !shikimoriUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let url = URL(string: shikimoriUrl.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            return url
+        }
+        let trimmed = shikimoriId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let slug = trimmed.hasPrefix("z") ? trimmed : "z\(trimmed)"
+        return URL(string: "https://shikimori.io/animes/\(slug)")
+    }
+
+    func toAnimeItem() -> AnimeItem {
+        let typeLabel: String
+        switch kind.lowercased() {
+        case "movie": typeLabel = "Фильм"
+        case "ova": typeLabel = "OVA"
+        case "ona": typeLabel = "ONA"
+        case "special": typeLabel = "Спешл"
+        default: typeLabel = "Сериал"
+        }
+        return AnimeItem(
+            id: shikimoriId,
+            shikimoriId: shikimoriId,
+            title: title,
+            titleOrig: titleOrig,
+            year: year,
+            typeLabel: typeLabel,
+            posterUrl: posterUrl,
+            shikimoriUrl: shikimoriUrl,
+            isFullyWatched: false,
+            watchStatus: "Не начато",
+            rawItemJson: rawItemJson
+        )
+    }
+}
+
+struct ShortsFeedbackResultDTO: Codable {
+    let ok: Bool
+    let reaction: String?
 }
 
 // MARK: - Navigation Routes

@@ -765,6 +765,92 @@ final class PythonBridge: @unchecked Sendable {
             }
         }
     }
+
+    // MARK: - Shikimori Comments (Topic discussions)
+
+    func loadShikimoriTopicMeta(
+        shikimoriId: String,
+        shikimoriUrl: String?
+    ) async throws -> ShikimoriTopicMetaDTO {
+        try await runAsync(qos: .utility) {
+            try self.withGIL { bridge in
+                let urlArg: PythonConvertible = shikimoriUrl ?? Python.None
+                let res = try bridge.load_shikimori_topic_meta.throwing.dynamicallyCall(
+                    withArguments: shikimoriId, urlArg
+                )
+                return try self.decodeJSON(ShikimoriTopicMetaDTO.self, from: res)
+            }
+        }
+    }
+
+    func loadShikimoriComments(
+        shikimoriId: String,
+        shikimoriUrl: String?,
+        page: Int = 1,
+        limit: Int = 20,
+        forceRefresh: Bool = false
+    ) async throws -> ShikimoriCommentsPageDTO {
+        try await runAsync(qos: .userInitiated) {
+            try self.withGIL { bridge in
+                let urlArg: PythonConvertible = shikimoriUrl ?? Python.None
+                let res = try bridge.load_shikimori_comments.throwing.dynamicallyCall(
+                    withArguments: shikimoriId, urlArg, page, limit, forceRefresh
+                )
+                return try self.decodeJSON(ShikimoriCommentsPageDTO.self, from: res)
+            }
+        }
+    }
+
+    // MARK: - Clips (Shorts)
+
+    func createShortsSession(preferredQuality: Int = 720) async throws -> ShortsSessionInitDTO {
+        try await runAsync {
+            try self.withGIL { bridge in
+                let res = try bridge.create_shorts_session.throwing.dynamicallyCall(
+                    withArguments: preferredQuality
+                )
+                return try self.decodeJSON(ShortsSessionInitDTO.self, from: res)
+            }
+        }
+    }
+
+    func nextShortsBatch(sessionId: Int, count: Int = 3) async throws -> [ShortsClipDTO] {
+        try await runAsync {
+            try self.withGIL { bridge in
+                let res = try bridge.next_shorts_batch.throwing.dynamicallyCall(
+                    withArguments: sessionId, count
+                )
+                return try self.decodeJSON([ShortsClipDTO].self, from: res)
+            }
+        }
+    }
+
+    func recordShortsFeedback(
+        sessionId: Int,
+        clipId: String,
+        event: String,
+        watchSeconds: Double = 0.0,
+        clipDuration: Double = 0.0
+    ) async throws -> ShortsFeedbackResultDTO {
+        try await runAsync(qos: .utility) {
+            try self.withGIL { bridge in
+                let res = try bridge.record_shorts_feedback.throwing.dynamicallyCall(
+                    withArguments: sessionId, clipId, event, watchSeconds, clipDuration
+                )
+                return try self.decodeJSON(ShortsFeedbackResultDTO.self, from: res)
+            }
+        }
+    }
+
+    func closeShortsSession(sessionId: Int) async {
+        _ = try? await runAsync(qos: .utility) {
+            try self.withGIL { bridge in
+                _ = try bridge.close_shorts_session.throwing.dynamicallyCall(
+                    withArguments: sessionId
+                )
+            }
+        }
+    }
 }
 
 private extension Bundle {

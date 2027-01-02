@@ -7,6 +7,7 @@ import AppKit
 
 enum HomeTab: String, CaseIterable, Identifiable {
     case catalog = "catalog"
+    case clips = "clips"
     case categories = "categories"
     case favorites = "favorites"
     case search = "search"
@@ -16,6 +17,7 @@ enum HomeTab: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .catalog: return "Главное"
+        case .clips: return "Клипы"
         case .categories: return "Категории"
         case .favorites: return "Избранное"
         case .search: return "Поиск"
@@ -25,6 +27,7 @@ enum HomeTab: String, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .catalog: return "house"
+        case .clips: return "play.square.stack"
         case .categories: return "square.grid.2x2"
         case .favorites: return "star"
         case .search: return "magnifyingglass"
@@ -349,6 +352,14 @@ final class AppState: ObservableObject {
         settings.askDownloadFolder = ask
         Task {
             try? await PythonBridge.shared.setSetting(key: "ask_download_folder", value: ask)
+        }
+    }
+
+    func updateClipsAutoAdvance(_ enabled: Bool) {
+        guard settings.clipsAutoAdvance != enabled else { return }
+        settings.clipsAutoAdvance = enabled
+        Task {
+            try? await PythonBridge.shared.setSetting(key: "clips_auto_advance", value: enabled)
         }
     }
 

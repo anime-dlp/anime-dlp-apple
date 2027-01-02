@@ -23,6 +23,10 @@ _player_lock = threading.Lock()
 _next_player_id = 1
 _players: dict[int, Any] = {}
 
+_shorts_lock = threading.Lock()
+_next_shorts_id = 1
+_shorts_sessions: dict[int, Any] = {}
+
 
 def init_runtime(is_bundled: bool = False) -> str:
     """Initializes runtime flags and directories, returning app metadata JSON."""
@@ -799,3 +803,94 @@ def mark_episode_watched(
 
     sc = int(series_count) if series_count and int(series_count) > 0 else 0
     watch_history.mark_watched(str(shikimori_id), int(episode), sc, True)
+
+
+# ---------------------------------------------------------------------------
+# Shikimori Comments (Topic discussions)
+# ---------------------------------------------------------------------------
+
+
+def load_shikimori_topic_meta(
+    shikimori_id: str,
+    shikimori_url: str | None = None,
+) -> str:
+    from anime_dlp.core.shikimori_comments import get_shikimori_topic_info
+
+    data = get_shikimori_topic_info(
+        shikimori_id,
+        shikimori_url or None,
+        include_count=True,
+    )
+    return json.dumps(data, ensure_ascii=False)
+
+
+def load_shikimori_comments(
+    shikimori_id: str,
+    shikimori_url: str | None = None,
+    page: int = 1,
+    limit: int = 20,
+    force_refresh: bool = False,
+) -> str:
+    from anime_dlp.core.shikimori_comments import get_shikimori_comments
+
+    data = get_shikimori_comments(
+        shikimori_id,
+        shikimori_url or None,
+        page=int(page),
+        limit=int(limit),
+        force_refresh=bool(force_refresh),
+    )
+    return json.dumps(data, ensure_ascii=False)
+
+
+# ---------------------------------------------------------------------------
+# Clips / Shorts Feed
+# ---------------------------------------------------------------------------
+
+
+def create_shorts_session(preferred_quality: int = 720) -> str:
+    from anime_dlp.core.shorts import ShortsFeedSession
+
+    global _next_shorts_id
+    session = ShortsFeedSession(preferred_quality=int(preferred_quality))
+    with _shorts_lock:
+        sid = _next_shorts_id
+        _next_shorts_id += 1
+        _shorts_sessions[sid] = session
+    return json.dumps({"session_id": sid}, ensure_ascii=False)
+
+
+def next_shorts_batch(session_id: int, count: int = 3) -> str:
+    with _shorts_lock:
+        session = _shorts_sessions.get(int(session_id))
+    if session is None:
+        return "[]"
+    batch = session.next_batch(count=int(count))
+    return json.dumps(batch, ensure_ascii=False)
+
+
+def record_shorts_feedback(
+    session_id: int,
+    clip_id: str,
+    event: str,
+    watch_seconds: float = 0.0,
+    clip_duration: float = 0.0,
+) -> str:
+    with _shorts_lock:
+        session = _shorts_sessions.get(int(session_id))
+    if session is None:
+        return json.dumps({"ok": False, "reaction": None}, ensure_ascii=False)
+    res = session.record_feedback(
+        str(clip_id),
+        str(event),
+        watch_seconds=float(watch_seconds),
+        clip_duration=float(clip_duration),
+    )
+    return json.dumps(res, ensure_ascii=False)
+
+
+def close_shorts_session(session_id: int) -> None:
+    with _shorts_lock:
+        session = _shorts_sessions.pop(int(session_id), None)
+    if session is not None:
+        session.close()

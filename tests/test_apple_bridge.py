@@ -190,6 +190,38 @@ class AppleBridgeTests(unittest.TestCase):
         self.assertEqual(res["counts"]["all"], 10)
         self.assertEqual(res["reviews"][0]["author"], "Tester")
 
+    def test_shorts_and_comments_bridge(self):
+        from unittest.mock import MagicMock, patch
+
+        fake_session = MagicMock()
+        fake_session.next_batch.return_value = [{"clip_id": "c1", "shikimori_id": "16498"}]
+        fake_session.record_feedback.return_value = {"ok": True, "reaction": "like"}
+
+        with patch("anime_dlp.core.shorts.ShortsFeedSession", return_value=fake_session):
+            init = json.loads(macos_bridge.create_shorts_session(720))
+            sid = init["session_id"]
+            batch = json.loads(macos_bridge.next_shorts_batch(sid, 1))
+            self.assertEqual(batch[0]["clip_id"], "c1")
+            fb = json.loads(macos_bridge.record_shorts_feedback(sid, "c1", "like", 40.0, 90.0))
+            self.assertTrue(fb["ok"])
+            self.assertEqual(fb["reaction"], "like")
+            macos_bridge.close_shorts_session(sid)
+            fake_session.close.assert_called_once()
+
+        fake_comments = {
+            "topic_id": 88387,
+            "total_count": 5,
+            "page": 1,
+            "has_next": False,
+            "comments": [{"id": "1", "author": "Tester", "body": "Hi"}],
+        }
+        with patch("anime_dlp.core.shikimori_comments.get_shikimori_topic_info", return_value={"topic_id": 88387, "comments_count": 5}), \
+             patch("anime_dlp.core.shikimori_comments.get_shikimori_comments", return_value=fake_comments):
+            meta = json.loads(macos_bridge.load_shikimori_topic_meta("16498", None))
+            self.assertEqual(meta["comments_count"], 5)
+            comms = json.loads(macos_bridge.load_shikimori_comments("16498", None, 1, 20, False))
+            self.assertEqual(comms["comments"][0]["author"], "Tester")
+
 
 if __name__ == "__main__":
     unittest.main()

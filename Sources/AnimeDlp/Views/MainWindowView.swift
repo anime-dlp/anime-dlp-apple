@@ -174,14 +174,33 @@ struct MainWindowView: View {
         )
     }
 
+    private var isClipsActivelyVisible: Bool {
+        appState.selectedTab == .clips
+            && (appState.tabPaths[.clips]?.isEmpty ?? true)
+            && !appState.isOnPlayerPage
+            && !appState.showSettingsSheet
+            && !appState.showAboutSheet
+    }
+
     private func tabRootContainer(for tab: HomeTab) -> some View {
-        tabContent(for: tab)
+        let base = tabContent(for: tab)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(themeManager.colors.viewBackground.ignoresSafeArea())
-            .iosTopBarScrim(windowBackground: themeManager.colors.windowBackground)
+            .background((tab == .clips ? Color.black : themeManager.colors.viewBackground).ignoresSafeArea())
             .navigationTitle("")
             .toolbarTitleDisplayMode(.inline)
             .toolbar { rootToolbarContent }
+
+        if tab == .clips {
+            #if os(iOS)
+            return AnyView(
+                base
+                    .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
+            )
+            #else
+            return AnyView(base)
+            #endif
+        }
+        return AnyView(base.iosTopBarScrim(windowBackground: themeManager.colors.windowBackground))
     }
 
     @ToolbarContentBuilder
@@ -294,6 +313,8 @@ struct MainWindowView: View {
         switch tab {
         case .catalog:
             CatalogTabView()
+        case .clips:
+            ClipsTabView(isTabActive: isClipsActivelyVisible)
         case .categories:
             CategoriesTabView()
         case .favorites:

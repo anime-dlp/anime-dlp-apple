@@ -199,23 +199,29 @@ struct AnimeDlpApp: App {
                 }
                 .keyboardShortcut("1", modifiers: .command)
 
+                Button("Клипы") {
+                    appState.navigationPath.removeAll()
+                    appState.selectedTab = .clips
+                }
+                .keyboardShortcut("2", modifiers: .command)
+
                 Button("Категории") {
                     appState.navigationPath.removeAll()
                     appState.selectedTab = .categories
                 }
-                .keyboardShortcut("2", modifiers: .command)
+                .keyboardShortcut("3", modifiers: .command)
 
                 Button("Избранное") {
                     appState.navigationPath.removeAll()
                     appState.selectedTab = .favorites
                 }
-                .keyboardShortcut("3", modifiers: .command)
+                .keyboardShortcut("4", modifiers: .command)
 
                 Button("Поиск") {
                     appState.navigationPath.removeAll()
                     appState.selectedTab = .search
                 }
-                .keyboardShortcut("4", modifiers: .command)
+                .keyboardShortcut("5", modifiers: .command)
 
                 Divider()
 

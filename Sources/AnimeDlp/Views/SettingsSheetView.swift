@@ -183,7 +183,37 @@ struct SettingsSheetView: View {
                     }
                     #endif
 
-                    // 3. Резервное копирование
+                    // 3. Клипы
+                    settingsSection(
+                        title: "Клипы",
+                        subtitle: "Поведение вертикальной ленты коротких отрывков"
+                    ) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Автопереход к следующему клипу")
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(themeManager.colors.primaryText)
+                                Text("После окончания отрывка автоматически переходить к следующему вместо повтора")
+                                    .font(.caption)
+                                    .foregroundStyle(themeManager.colors.secondaryText)
+                            }
+                            Spacer()
+                            Toggle(
+                                "",
+                                isOn: Binding(
+                                    get: { appState.settings.clipsAutoAdvance },
+                                    set: { appState.updateClipsAutoAdvance($0) }
+                                )
+                            )
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .tint(themeManager.colors.accent)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                    }
+
+                    // 4. Резервное копирование
                     settingsSection(
                         title: "Резервное копирование",
                         subtitle: "Экспорт и импорт настроек, избранного и истории"
