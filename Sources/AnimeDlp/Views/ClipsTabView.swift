@@ -49,6 +49,7 @@ struct ClipsTabView: View {
         GeometryReader { proxy in
             let containerSize = proxy.size
             let shouldCropToVertical = self.shouldCropToVertical(containerSize: containerSize)
+            let isCompactHeight = containerSize.height < 640
 
             ZStack {
                 Color.black.ignoresSafeArea()
@@ -88,6 +89,7 @@ struct ClipsTabView: View {
                                     playerPool: viewModel.playerPool,
                                     commentsCount: viewModel.topicMetaBySid[clip.shikimoriId]?.commentsCount,
                                     shouldCropToVertical: shouldCropToVertical,
+                                    isCompactHeight: isCompactHeight,
                                     isFavorite: appState.isFavorite(clip.shikimoriId),
                                     autoAdvance: appState.settings.clipsAutoAdvance,
                                     onLikeToggle: { viewModel.toggleLike(for: clip.clipId) },
@@ -120,7 +122,7 @@ struct ClipsTabView: View {
                     .ignoresSafeArea(edges: .top)
 
                     #if os(macOS)
-                    macOSFloatingNavArrows
+                    macOSFloatingNavArrows(isCompactHeight: isCompactHeight)
                     #endif
                 }
             }
@@ -233,44 +235,45 @@ struct ClipsTabView: View {
     }
 
     #if os(macOS)
-    private var macOSFloatingNavArrows: some View {
-        HStack {
-            Spacer()
-            VStack(spacing: 12) {
-                Button {
-                    viewModel.goPrevious()
-                } label: {
-                    Image(systemName: "chevron.up")
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .contentShape(.circle)
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.tint(.black.opacity(0.36)).interactive(), in: .circle)
-                .disabled(!viewModel.canGoPrevious)
-                .opacity(viewModel.canGoPrevious ? 1.0 : 0.35)
-                .help("Предыдущий клип (↑)")
+    private func macOSFloatingNavArrows(isCompactHeight: Bool) -> some View {
+        let buttonSize: CGFloat = isCompactHeight ? 38 : 44
+        let iconFont: Font = isCompactHeight ? .body.weight(.semibold) : .title3.weight(.semibold)
 
-                Button {
-                    viewModel.goNext()
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .contentShape(.circle)
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.tint(.black.opacity(0.36)).interactive(), in: .circle)
-                .disabled(!viewModel.canGoNext && !viewModel.isLoadingMore)
-                .opacity(viewModel.canGoNext ? 1.0 : 0.45)
-                .help("Следующий клип (↓)")
+        return VStack(spacing: isCompactHeight ? 8 : 10) {
+            Button {
+                viewModel.goPrevious()
+            } label: {
+                Image(systemName: "chevron.up")
+                    .font(iconFont)
+                    .foregroundStyle(.white)
+                    .frame(width: buttonSize, height: buttonSize)
+                    .contentShape(.circle)
             }
-            .padding(.trailing, 18)
-            .padding(.bottom, 300)
+            .buttonStyle(.plain)
+            .glassEffect(.regular.tint(.black.opacity(0.36)).interactive(), in: .circle)
+            .disabled(!viewModel.canGoPrevious)
+            .opacity(viewModel.canGoPrevious ? 1.0 : 0.35)
+            .help("Предыдущий клип (↑)")
+
+            Button {
+                viewModel.goNext()
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(iconFont)
+                    .foregroundStyle(.white)
+                    .frame(width: buttonSize, height: buttonSize)
+                    .contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.tint(.black.opacity(0.36)).interactive(), in: .circle)
+            .disabled(!viewModel.canGoNext && !viewModel.isLoadingMore)
+            .opacity(viewModel.canGoNext ? 1.0 : 0.45)
+            .help("Следующий клип (↓)")
         }
-        .allowsHitTesting(true)
+        .frame(width: 58)
+        .padding(.top, isCompactHeight ? 10 : 16)
+        .padding(.trailing, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
     }
     #endif
 
@@ -290,6 +293,7 @@ private struct ClipCardView: View {
     @ObservedObject var playerPool: ShortsPlayerPool
     let commentsCount: Int?
     let shouldCropToVertical: Bool
+    let isCompactHeight: Bool
     let isFavorite: Bool
     let autoAdvance: Bool
 
@@ -454,11 +458,18 @@ private struct ClipCardView: View {
     }
 
     private var rightActionRail: some View {
-        VStack(spacing: 14) {
+        let buttonSize: CGFloat = isCompactHeight ? 38 : 44
+        let iconFont: Font = isCompactHeight ? .body.weight(.semibold) : .title3.weight(.semibold)
+        let labelSpacing: CGFloat = isCompactHeight ? 2 : 4
+
+        return VStack(spacing: isCompactHeight ? 8 : 14) {
             shortsActionButton(
                 symbol: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup",
                 label: "Нравится",
                 tint: isLiked ? themeManager.colors.accent : .white,
+                buttonSize: buttonSize,
+                iconFont: iconFont,
+                labelSpacing: labelSpacing,
                 action: onLikeToggle
             )
 
@@ -466,6 +477,9 @@ private struct ClipCardView: View {
                 symbol: isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown",
                 label: "Не моё",
                 tint: isDisliked ? .red : .white,
+                buttonSize: buttonSize,
+                iconFont: iconFont,
+                labelSpacing: labelSpacing,
                 action: onDislikeToggle
             )
 
@@ -473,14 +487,17 @@ private struct ClipCardView: View {
                 symbol: "text.bubble.fill",
                 label: commentsBadgeLabel,
                 tint: .white,
+                buttonSize: buttonSize,
+                iconFont: iconFont,
+                labelSpacing: labelSpacing,
                 action: onOpenComments
             )
 
             // Кнопка «Перейти к аниме» с мини-постером
             Button(action: onOpenAnime) {
-                VStack(spacing: 4) {
+                VStack(spacing: labelSpacing) {
                     CachedPosterView(posterUrl: clip.posterUrl, placeholderFont: .caption)
-                        .frame(width: 44, height: 44)
+                        .frame(width: buttonSize, height: buttonSize)
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -500,6 +517,9 @@ private struct ClipCardView: View {
                 symbol: playerPool.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
                 label: playerPool.isMuted ? "Без звука" : "Звук",
                 tint: .white,
+                buttonSize: buttonSize,
+                iconFont: iconFont,
+                labelSpacing: labelSpacing,
                 action: { playerPool.toggleMute() }
             )
 
@@ -549,9 +569,9 @@ private struct ClipCardView: View {
                 }
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.title3.weight(.semibold))
+                    .font(iconFont)
                     .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
+                    .frame(width: buttonSize, height: buttonSize)
                     .contentShape(.circle)
                     .glassEffect(.regular.tint(.black.opacity(0.38)).interactive(), in: .circle)
             }
@@ -560,6 +580,7 @@ private struct ClipCardView: View {
             .menuIndicator(.hidden)
             .fixedSize()
         }
+        .frame(minWidth: 58)
         .padding(.bottom, 6)
     }
 
@@ -567,14 +588,17 @@ private struct ClipCardView: View {
         symbol: String,
         label: String,
         tint: Color,
+        buttonSize: CGFloat,
+        iconFont: Font,
+        labelSpacing: CGFloat,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            VStack(spacing: 4) {
+            VStack(spacing: labelSpacing) {
                 Image(systemName: symbol)
-                    .font(.title3.weight(.semibold))
+                    .font(iconFont)
                     .foregroundStyle(tint)
-                    .frame(width: 44, height: 44)
+                    .frame(width: buttonSize, height: buttonSize)
                     .contentShape(.circle)
                     .glassEffect(.regular.tint(.black.opacity(0.38)).interactive(), in: .circle)
 
