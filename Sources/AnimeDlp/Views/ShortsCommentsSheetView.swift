@@ -344,7 +344,7 @@ private struct CommentRowView: View {
                             } else {
                                 Button {
                                     withAnimation(.easeInOut(duration: 0.18)) {
-                                        revealedSpoilers.insert(seg.id)
+                                        _ = revealedSpoilers.insert(seg.id)
                                     }
                                 } label: {
                                     Label("Показать спойлер", systemImage: "eye.slash")
