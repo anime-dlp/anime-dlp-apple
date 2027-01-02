@@ -89,12 +89,18 @@ struct DetailsPageView: View {
                         headerSection(details)
 
                         if let desc = details.description, !desc.isEmpty {
-                            Text(desc)
-                                .font(.body)
-                                .foregroundStyle(themeManager.colors.primaryText)
-                                .lineSpacing(3)
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Описание")
+                                    .font(.headline)
+                                    .foregroundStyle(themeManager.colors.primaryText)
+
+                                Text(desc)
+                                    .font(.body)
+                                    .foregroundStyle(themeManager.colors.primaryText)
+                                    .lineSpacing(3)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
                         }
 
                         if !relatedItems.isEmpty {
@@ -267,23 +273,164 @@ struct DetailsPageView: View {
                 .padding(.vertical, 2)
             }
 
-            if !d.detailRows.isEmpty {
-                Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 6) {
-                    ForEach(d.detailRows) { row in
-                        GridRow {
-                            Text(row.label)
-                                .font(.callout)
-                                .foregroundStyle(themeManager.colors.secondaryText)
-                                .gridColumnAlignment(.leading)
-                            Text(row.value)
-                                .font(.callout.weight(.medium))
-                                .foregroundStyle(themeManager.colors.primaryText)
-                        }
+            if compact {
+                if !d.detailRows.isEmpty {
+                    infoSectionBlock(d)
+                        .padding(.top, 4)
+                }
+
+                if shouldShowRatingBlock(d) {
+                    ratingBlockButton(d, compact: true)
+                        .padding(.top, 4)
+                }
+            } else if !d.detailRows.isEmpty || shouldShowRatingBlock(d) {
+                HStack(alignment: .top, spacing: 24) {
+                    if !d.detailRows.isEmpty {
+                        infoSectionBlock(d)
                     }
+
+                    if shouldShowRatingBlock(d) {
+                        ratingBlockButton(d, compact: false)
+                    }
+
+                    Spacer(minLength: 0)
                 }
                 .padding(.top, 4)
             }
         }
+    }
+
+    private func shouldShowRatingBlock(_ d: AnimeDetailsDTO) -> Bool {
+        d.score != nil || !d.shikimoriId.isEmpty
+    }
+
+    private func infoSectionBlock(_ d: AnimeDetailsDTO) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Информация")
+                .font(.headline)
+                .foregroundStyle(themeManager.colors.primaryText)
+
+            Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 6) {
+                ForEach(d.detailRows) { row in
+                    GridRow {
+                        Text(row.label)
+                            .font(.callout)
+                            .foregroundStyle(themeManager.colors.secondaryText)
+                            .gridColumnAlignment(.leading)
+                        Text(row.value)
+                            .font(.callout.weight(.medium))
+                            .foregroundStyle(themeManager.colors.primaryText)
+                    }
+                }
+            }
+        }
+    }
+
+    private func ratingBlockButton(_ d: AnimeDetailsDTO, compact: Bool) -> some View {
+        Button {
+            appState.push(
+                .reviews(
+                    title: d.title,
+                    shikimoriId: d.shikimoriId,
+                    shikimoriUrl: d.shikimoriUrl,
+                    score: d.score,
+                    votes: d.votes
+                )
+            )
+        } label: {
+            Group {
+                if compact {
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Рейтинг")
+                                .font(.headline)
+                                .foregroundStyle(themeManager.colors.primaryText)
+
+                            StarRatingView(
+                                scoreOutOfTen: d.score ?? 0,
+                                starFont: .title3,
+                                activeColor: .yellow
+                            )
+                        }
+
+                        Spacer(minLength: 8)
+
+                        VStack(alignment: .trailing, spacing: 2) {
+                            if let score = d.score, score > 0 {
+                                Text(String(format: "%.2f", score))
+                                    .font(.title2.monospacedDigit().weight(.bold))
+                                    .foregroundStyle(themeManager.colors.primaryText)
+                            } else {
+                                Text("Отзывы")
+                                    .font(.callout.weight(.semibold))
+                                    .foregroundStyle(themeManager.colors.primaryText)
+                            }
+                            if let votes = d.votes, votes > 0 {
+                                Text("\(votes) голосов")
+                                    .font(.caption)
+                                    .foregroundStyle(themeManager.colors.secondaryText)
+                            }
+                            HStack(spacing: 3) {
+                                Text("Отзывы")
+                                Image(systemName: "chevron.right")
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(themeManager.colors.accent)
+                            .padding(.top, 2)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(alignment: .center) {
+                            Text("Рейтинг")
+                                .font(.headline)
+                                .foregroundStyle(themeManager.colors.primaryText)
+                            Spacer()
+                            HStack(spacing: 3) {
+                                Text("Отзывы")
+                                Image(systemName: "chevron.right")
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(themeManager.colors.accent)
+                        }
+
+                        StarRatingView(
+                            scoreOutOfTen: d.score ?? 0,
+                            starFont: .title2,
+                            activeColor: .yellow,
+                            spacing: 6
+                        )
+
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            if let score = d.score, score > 0 {
+                                Text(String(format: "%.2f", score))
+                                    .font(.title.monospacedDigit().weight(.bold))
+                                    .foregroundStyle(themeManager.colors.primaryText)
+                            }
+                            if let votes = d.votes, votes > 0 {
+                                Text("(\(votes) голосов)")
+                                    .font(.callout)
+                                    .foregroundStyle(themeManager.colors.secondaryText)
+                            } else if d.score == nil {
+                                Text("Открыть отзывы Shikimori")
+                                    .font(.callout)
+                                    .foregroundStyle(themeManager.colors.secondaryText)
+                            }
+                        }
+                    }
+                    .frame(minWidth: 210, maxWidth: 268, alignment: .leading)
+                }
+            }
+            .padding(16)
+            .themedCard(cornerRadius: 16)
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .glassEffect(themeManager.interactiveGlass, in: .rect(cornerRadius: 16))
+        }
+        .frame(maxWidth: compact ? .infinity : 300, alignment: .leading)
+        .buttonStyle(.plain)
+        .disabled(d.shikimoriId.isEmpty)
+        .help("Открыть отзывы на Shikimori")
     }
 
     private func headerActionButtons(_ d: AnimeDetailsDTO) -> some View {

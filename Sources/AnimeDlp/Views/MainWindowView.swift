@@ -264,6 +264,16 @@ struct MainWindowView: View {
             }
             .iosTopBarScrim(windowBackground: themeManager.colors.windowBackground)
 
+        case .reviews(let title, let shikimoriId, let shikimoriUrl, let score, let votes):
+            ReviewsPageView(
+                animeTitle: title,
+                shikimoriId: shikimoriId,
+                shikimoriUrl: shikimoriUrl,
+                score: score,
+                votes: votes
+            )
+            .iosTopBarScrim(windowBackground: themeManager.colors.windowBackground)
+
         case .download(let item, let translationId, let episodes, let downloadDir):
             DownloadPageView(
                 item: item,

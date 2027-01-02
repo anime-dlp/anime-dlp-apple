@@ -525,6 +525,23 @@ final class PythonBridge: @unchecked Sendable {
         }
     }
 
+    func loadShikimoriReviews(
+        shikimoriId: String,
+        shikimoriUrl: String?,
+        opinion: ReviewOpinion = .all,
+        page: Int = 1
+    ) async throws -> ShikimoriReviewsPageDTO {
+        try await runAsync(qos: .userInitiated) {
+            try self.withGIL { bridge in
+                let urlArg: PythonConvertible = shikimoriUrl ?? Python.None
+                let res = try bridge.load_shikimori_reviews.throwing.dynamicallyCall(
+                    withArguments: shikimoriId, urlArg, opinion.rawValue, page
+                )
+                return try self.decodeJSON(ShikimoriReviewsPageDTO.self, from: res)
+            }
+        }
+    }
+
     func getWatchState(shikimoriId: String) async throws -> WatchStateDTO {
         try await runAsync {
             try self.withGIL { bridge in

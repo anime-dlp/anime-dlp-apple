@@ -8,6 +8,11 @@ import AVKit
 import Combine
 import Foundation
 
+struct MediaTrackOption: Identifiable, Hashable {
+    let id: Int
+    let title: String
+}
+
 @MainActor
 final class PlayerSession: ObservableObject {
     let player = AVPlayer()
@@ -27,11 +32,21 @@ final class PlayerSession: ObservableObject {
     @Published private(set) var loadingText: String = ""
     @Published private(set) var errorMessage: String?
     @Published private(set) var isPlaying: Bool = false
+    @Published private(set) var isMuted: Bool = false
+    @Published private(set) var playbackRate: Float = 1.0
     @Published private(set) var currentPosition: Double = 0.0
     @Published private(set) var duration: Double = 0.0
     @Published private(set) var activeSkipEnd: Double?
+    @Published private(set) var audioOptions: [MediaTrackOption] = []
+    @Published private(set) var selectedAudioOptionIndex: Int?
+    @Published private(set) var subtitleOptions: [MediaTrackOption] = []
+    @Published private(set) var selectedSubtitleOptionIndex: Int?
     @Published var isPiPActive: Bool = false
     @Published var isWindowFullscreen: Bool = false
+    #if !os(macOS)
+    @Published var isPiPPossible: Bool = false
+    weak var pipControllerRef: AVPictureInPictureController?
+    #endif
 
     weak var appState: AppState?
     #if os(macOS)
@@ -51,8 +66,12 @@ final class PlayerSession: ObservableObject {
     private var timeObserverToken: Any?
     private var itemStatusObservation: NSKeyValueObservation?
     private var timeControlObservation: NSKeyValueObservation?
+    private var muteObservation: NSKeyValueObservation?
+    private var defaultRateObservation: NSKeyValueObservation?
     private var endObserver: NSObjectProtocol?
     private var terminateObserver: NSObjectProtocol?
+    private var audibleGroup: AVMediaSelectionGroup?
+    private var legibleGroup: AVMediaSelectionGroup?
 
     private let nowPlaying = NowPlayingManager()
     private var lastNowPlayingSyncAt: Double = -10.0
@@ -79,6 +98,21 @@ final class PlayerSession: ObservableObject {
                 }
                 self.syncNowPlayingPlaybackState()
                 self.syncHandoffState(markNeedsSave: true)
+            }
+        }
+
+        muteObservation = player.observe(\.isMuted, options: [.initial, .new]) { [weak self] player, _ in
+            Task { @MainActor [weak self] in
+                self?.isMuted = player.isMuted
+            }
+        }
+
+        defaultRateObservation = player.observe(\.defaultRate, options: [.initial, .new]) { [weak self] player, _ in
+            Task { @MainActor [weak self] in
+                let rate = player.defaultRate
+                if rate > 0 {
+                    self?.playbackRate = rate
+                }
             }
         }
 
@@ -265,6 +299,12 @@ final class PlayerSession: ObservableObject {
         errorMessage = nil
         activeSkipEnd = nil
         resolved = nil
+        audioOptions = []
+        selectedAudioOptionIndex = nil
+        subtitleOptions = []
+        selectedSubtitleOptionIndex = nil
+        audibleGroup = nil
+        legibleGroup = nil
         currentPosition = 0.0
         duration = 0.0
         isPlaying = false
@@ -302,6 +342,12 @@ final class PlayerSession: ObservableObject {
         currentPosition = startAt ?? 0.0
         lastSavedAt = currentPosition
         activeSkipEnd = nil
+        audioOptions = []
+        selectedAudioOptionIndex = nil
+        subtitleOptions = []
+        selectedSubtitleOptionIndex = nil
+        audibleGroup = nil
+        legibleGroup = nil
         errorMessage = nil
         isLoading = true
         loadingText = "\(episodeTitle) — загрузка…"
@@ -459,8 +505,10 @@ final class PlayerSession: ObservableObject {
         if rawDur.isFinite && rawDur > 0 {
             duration = rawDur
         }
+        player.defaultRate = playbackRate
         syncNowPlayingTrack()
         syncHandoffState(markNeedsSave: true)
+        loadMediaSelectionOptions(for: item, token: token)
 
         if let target = seekTarget,
            target >= 1.0,
@@ -547,6 +595,21 @@ final class PlayerSession: ObservableObject {
                 self.syncHandoffState(markNeedsSave: true)
             }
         }
+
+        muteObservation = player.observe(\.isMuted, options: [.initial, .new]) { [weak self] player, _ in
+            Task { @MainActor [weak self] in
+                self?.isMuted = player.isMuted
+            }
+        }
+
+        defaultRateObservation = player.observe(\.defaultRate, options: [.initial, .new]) { [weak self] player, _ in
+            Task { @MainActor [weak self] in
+                let rate = player.defaultRate
+                if rate > 0 {
+                    self?.playbackRate = rate
+                }
+            }
+        }
     }
 
     func adjustVolume(_ delta: Float) {
@@ -559,6 +622,92 @@ final class PlayerSession: ObservableObject {
 
     func toggleMute() {
         player.isMuted.toggle()
+        isMuted = player.isMuted
+    }
+
+    func setPlaybackRate(_ rate: Float) {
+        let clamped = max(0.25, min(4.0, rate))
+        playbackRate = clamped
+        player.defaultRate = clamped
+        if player.timeControlStatus == .playing || wantPlaying {
+            player.rate = clamped
+        }
+        syncNowPlayingPlaybackState()
+    }
+
+    func selectAudioOption(_ index: Int) {
+        guard let item = player.currentItem,
+              let group = audibleGroup,
+              index >= 0,
+              index < group.options.count else { return }
+        item.select(group.options[index], in: group)
+        selectedAudioOptionIndex = index
+    }
+
+    func selectSubtitleOption(_ index: Int?) {
+        guard let item = player.currentItem,
+              let group = legibleGroup else { return }
+        if let index, index >= 0, index < group.options.count {
+            item.select(group.options[index], in: group)
+            selectedSubtitleOptionIndex = index
+        } else {
+            item.select(nil, in: group)
+            selectedSubtitleOptionIndex = nil
+        }
+    }
+
+    #if !os(macOS)
+    func togglePiP() {
+        guard let pip = pipControllerRef else { return }
+        if pip.isPictureInPictureActive {
+            pip.stopPictureInPicture()
+        } else if pip.isPictureInPicturePossible {
+            pip.startPictureInPicture()
+        }
+    }
+    #endif
+
+    private func loadMediaSelectionOptions(for item: AVPlayerItem, token: Int) {
+        let asset = item.asset
+        Task { [weak self] in
+            let loadedAudible = try? await asset.loadMediaSelectionGroup(for: .audible)
+            let loadedLegible = try? await asset.loadMediaSelectionGroup(for: .legible)
+            let selection = await item.currentMediaSelection
+            await MainActor.run { [weak self] in
+                guard let self, token == self.loadToken, self.player.currentItem === item else { return }
+                self.audibleGroup = loadedAudible
+                if let loadedAudible {
+                    self.audioOptions = loadedAudible.options.enumerated().map { idx, opt in
+                        MediaTrackOption(id: idx, title: opt.displayName)
+                    }
+                    if let selected = selection.selectedMediaOption(in: loadedAudible),
+                       let matchIdx = loadedAudible.options.firstIndex(of: selected) {
+                        self.selectedAudioOptionIndex = matchIdx
+                    } else {
+                        self.selectedAudioOptionIndex = loadedAudible.options.isEmpty ? nil : 0
+                    }
+                } else {
+                    self.audioOptions = []
+                    self.selectedAudioOptionIndex = nil
+                }
+
+                self.legibleGroup = loadedLegible
+                if let loadedLegible {
+                    self.subtitleOptions = loadedLegible.options.enumerated().map { idx, opt in
+                        MediaTrackOption(id: idx, title: opt.displayName)
+                    }
+                    if let selected = selection.selectedMediaOption(in: loadedLegible),
+                       let matchIdx = loadedLegible.options.firstIndex(of: selected) {
+                        self.selectedSubtitleOptionIndex = matchIdx
+                    } else {
+                        self.selectedSubtitleOptionIndex = nil
+                    }
+                } else {
+                    self.subtitleOptions = []
+                    self.selectedSubtitleOptionIndex = nil
+                }
+            }
+        }
     }
 
     func skipOpeningOrEnding() {

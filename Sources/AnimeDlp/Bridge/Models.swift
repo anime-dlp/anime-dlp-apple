@@ -209,6 +209,8 @@ struct AnimeDetailsDTO: Codable {
     let description: String?
     let genres: [String]
     let detailRows: [DetailRowDTO]
+    let score: Double?
+    let votes: Int?
     let posterUrl: String?
     let shikimoriUrl: String?
     let duration: Int?
@@ -227,6 +229,8 @@ struct AnimeDetailsDTO: Codable {
         case description
         case genres
         case detailRows = "detail_rows"
+        case score
+        case votes
         case posterUrl = "poster_url"
         case shikimoriUrl = "shikimori_url"
         case duration
@@ -429,11 +433,98 @@ struct ResolvedEpisodeDTO: Codable {
     }
 }
 
+// MARK: - Shikimori Reviews
+
+enum ReviewOpinion: String, CaseIterable, Identifiable, Hashable {
+    case all
+    case positive
+    case neutral
+    case negative
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "Все отзывы"
+        case .positive: return "Положительные"
+        case .neutral: return "Нейтральные"
+        case .negative: return "Отрицательные"
+        }
+    }
+}
+
+struct ShikimoriReviewCountsDTO: Codable, Hashable {
+    let all: Int
+    let positive: Int
+    let neutral: Int
+    let negative: Int
+
+    func count(for opinion: ReviewOpinion) -> Int {
+        switch opinion {
+        case .all: return all
+        case .positive: return positive
+        case .neutral: return neutral
+        case .negative: return negative
+        }
+    }
+}
+
+struct ShikimoriReviewDTO: Codable, Hashable, Identifiable {
+    let id: String
+    let author: String
+    let avatarUrl: String?
+    let opinion: String
+    let opinionLabel: String
+    let authorScore: Int?
+    let authorStatus: String?
+    let authorStatusKey: String?
+    let votesFor: Int
+    let votesAgainst: Int
+    let commentsCount: Int
+    let createdAt: String
+    let createdAtIso: String
+    let body: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case author
+        case avatarUrl = "avatar_url"
+        case opinion
+        case opinionLabel = "opinion_label"
+        case authorScore = "author_score"
+        case authorStatus = "author_status"
+        case authorStatusKey = "author_status_key"
+        case votesFor = "votes_for"
+        case votesAgainst = "votes_against"
+        case commentsCount = "comments_count"
+        case createdAt = "created_at"
+        case createdAtIso = "created_at_iso"
+        case body
+    }
+}
+
+struct ShikimoriReviewsPageDTO: Codable {
+    let counts: ShikimoriReviewCountsDTO
+    let opinion: String
+    let page: Int
+    let hasNext: Bool
+    let reviews: [ShikimoriReviewDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case counts
+        case opinion
+        case page
+        case hasNext = "has_next"
+        case reviews
+    }
+}
+
 // MARK: - Navigation Routes
 
 enum AppRoute: Hashable {
     case genre(String)
     case details(AnimeItem)
+    case reviews(title: String, shikimoriId: String, shikimoriUrl: String?, score: Double?, votes: Int?)
     case download(item: AnimeItem, translationId: String, episodes: [Int], downloadDir: String)
     case player(item: AnimeItem, translation: TranslationOptionDTO, seriesCount: Int, episode: Int)
 }

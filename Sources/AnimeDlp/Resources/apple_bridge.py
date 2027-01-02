@@ -307,7 +307,7 @@ def is_fully_watched(shikimori_id: str) -> bool:
 def load_anime_details(raw_item_json: str) -> str:
     from anime_dlp.core import favorites, translations as translations_storage, watch_history
     from anime_dlp.core.anime_info import build_detail_rows, extract_anime_info
-    from anime_dlp.core.anime_service import get_anime_by_shikimori_id
+    from anime_dlp.core.anime_service import get_anime_by_shikimori_id, get_shikimori_rating
     from anime_dlp.core import prefetch
 
     item = json.loads(raw_item_json)
@@ -333,9 +333,16 @@ def load_anime_details(raw_item_json: str) -> str:
     watch_history.set_series_count(sid_str, series_count)
 
     info = extract_anime_info(item)
-    rows = [{"label": k, "value": v} for k, v in build_detail_rows(info)]
+    rows = [{"label": k, "value": v} for k, v in build_detail_rows(info, include_rating=False)]
 
     shiki_url = _resolve_shikimori_url(item, sid_str or None)
+    shiki_rating = get_shikimori_rating(sid_str or None, shiki_url) if (sid_str or shiki_url) else {}
+    score = shiki_rating.get("score") if isinstance(shiki_rating, dict) else None
+    votes = shiki_rating.get("votes") if isinstance(shiki_rating, dict) else None
+    if score is None:
+        score = info.score
+    if votes is None:
+        votes = info.votes
 
     norm_translations = []
     for t in translations_raw:
@@ -369,6 +376,8 @@ def load_anime_details(raw_item_json: str) -> str:
         "description": info.description,
         "genres": info.genres,
         "detail_rows": rows,
+        "score": score,
+        "votes": votes,
         "poster_url": info.poster_url,
         "shikimori_url": shiki_url,
         "duration": info.duration,
@@ -427,6 +436,23 @@ def load_related_anime(shikimori_id: str, shikimori_url: str | None = None) -> s
             }
         )
     return json.dumps(result, ensure_ascii=False)
+
+
+def load_shikimori_reviews(
+    shikimori_id: str,
+    shikimori_url: str | None = None,
+    opinion: str = "all",
+    page: int = 1,
+) -> str:
+    from anime_dlp.core.shikimori_reviews import get_shikimori_reviews
+
+    data = get_shikimori_reviews(
+        shikimori_id,
+        shikimori_url or None,
+        opinion=opinion,
+        page=int(page),
+    )
+    return json.dumps(data, ensure_ascii=False)
 
 
 def get_favorite_ids() -> str:

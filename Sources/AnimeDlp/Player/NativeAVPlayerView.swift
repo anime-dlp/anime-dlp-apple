@@ -304,18 +304,28 @@ import AVKit
 import SwiftUI
 import UIKit
 
-/// Native iOS/iPadOS player host wrapping AVPlayerViewController with a dedicated
-/// non-overlapping top header bar (Back, title, prev/next episode, quality picker),
-/// PiP persistence, and conditional Skip Opening button.
+/// Native iOS/iPadOS player host using a dedicated non-overlapping top header bar
+/// and independent Liquid Glass inline transport controls where the progress bar capsule
+/// and "•••" options menu remain decoupled (preventing iPadOS Liquid Glass menu morphing
+/// from collapsing the scrubber), while Fullscreen presents native AVPlayerViewController.
 struct NativeAVPlayerView: View {
     @ObservedObject var session: PlayerSession
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var themeManager: ThemeManager
 
+    @State private var controlsVisible: Bool = true
+    @State private var isScrubbing: Bool = false
+    @State private var scrubPosition: Double = 0.0
+    @State private var autoHideTask: Task<Void, Never>?
+    @State private var fullscreenRequestToken: Int = 0
+
+    private var displayPosition: Double {
+        isScrubbing ? scrubPosition : session.currentPosition
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            // Dedicated top bar strictly above AVPlayerViewController so native player
-            // controls (PiP, fullscreen, mute/volume) are never covered.
+            // Dedicated top bar strictly above the video area.
             HStack(spacing: 10) {
                 Button {
                     appState.pop()
@@ -352,6 +362,7 @@ struct NativeAVPlayerView: View {
                 if session.canGoPrevious {
                     Button {
                         session.goPreviousEpisode()
+                        revealControlsAndScheduleHide()
                     } label: {
                         Image(systemName: "backward.end.fill")
                             .font(.subheadline.weight(.semibold))
@@ -366,6 +377,7 @@ struct NativeAVPlayerView: View {
                 if session.canGoNext {
                     Button {
                         session.goNextEpisode()
+                        revealControlsAndScheduleHide()
                     } label: {
                         Image(systemName: "forward.end.fill")
                             .font(.subheadline.weight(.semibold))
@@ -407,10 +419,27 @@ struct NativeAVPlayerView: View {
             Divider()
                 .overlay(Color.white.opacity(0.12))
 
-            // Video area below the top bar — zero overlap with AVPlayerViewController's controls.
+            // Video area below the top bar with independent Liquid Glass inline controls.
             ZStack {
-                IOSAVPlayerViewControllerRepresentable(session: session)
-                    .ignoresSafeArea(edges: [.bottom, .horizontal])
+                IOSPlayerSurfaceRepresentable(
+                    session: session,
+                    fullscreenRequestToken: fullscreenRequestToken
+                )
+                .ignoresSafeArea(edges: [.bottom, .horizontal])
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    toggleControlsVisibility()
+                }
+
+                if controlsVisible {
+                    controlsLegibilityScrim
+                        .ignoresSafeArea(edges: [.bottom, .horizontal])
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+
+                    inlineOverlayControls
+                        .transition(.opacity)
+                }
 
                 // Centered loading / error card
                 PlayerStatusCardView(session: session)
@@ -425,77 +454,576 @@ struct NativeAVPlayerView: View {
                             SkipOpeningButtonView(session: session)
                                 .environmentObject(themeManager)
                                 .padding(.trailing, 20)
-                                .padding(.bottom, 84)
+                                .padding(.bottom, controlsVisible ? 70 : 22)
                         }
                     }
                     .transition(.opacity.combined(with: .scale(scale: 0.94)))
                 }
             }
+            .animation(.easeInOut(duration: 0.2), value: controlsVisible)
             .animation(.easeInOut(duration: 0.2), value: session.activeSkipEnd != nil)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Color.black.ignoresSafeArea())
+        .onAppear {
+            revealControlsAndScheduleHide()
+        }
+        .onDisappear {
+            autoHideTask?.cancel()
+            autoHideTask = nil
+        }
+        .onChange(of: session.isPlaying) { _, playing in
+            if playing && controlsVisible {
+                scheduleControlsAutoHide()
+            } else if !playing {
+                autoHideTask?.cancel()
+            }
+        }
+    }
+
+    private var controlsLegibilityScrim: some View {
+        VStack(spacing: 0) {
+            LinearGradient(
+                colors: [.black.opacity(0.45), .clear],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 90)
+            Spacer()
+            LinearGradient(
+                colors: [.clear, .black.opacity(0.55)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 110)
+        }
+    }
+
+    private var inlineOverlayControls: some View {
+        ZStack {
+            VStack(spacing: 0) {
+                // Top corner window actions (Fullscreen, PiP, Mute)
+                HStack(spacing: 10) {
+                    Button {
+                        fullscreenRequestToken &+= 1
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.tint(.black.opacity(0.32)).interactive(), in: .circle)
+                    .accessibilityLabel("На весь экран")
+
+                    if AVPictureInPictureController.isPictureInPictureSupported() {
+                        Button {
+                            session.togglePiP()
+                            scheduleControlsAutoHide()
+                        } label: {
+                            Image(systemName: "pip.enter")
+                                .font(.callout.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 36, height: 36)
+                                .contentShape(.circle)
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.tint(.black.opacity(0.32)).interactive(), in: .circle)
+                        .opacity(session.isPiPPossible ? 1.0 : 0.45)
+                        .disabled(!session.isPiPPossible)
+                        .accessibilityLabel("Картинка в картинке")
+                    }
+
+                    Spacer()
+
+                    Button {
+                        session.toggleMute()
+                        scheduleControlsAutoHide()
+                    } label: {
+                        Image(systemName: session.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.tint(.black.opacity(0.32)).interactive(), in: .circle)
+                    .accessibilityLabel(session.isMuted ? "Включить звук" : "Выключить звук")
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+
+                Spacer()
+
+                // Bottom transport row: progress bar capsule and "•••" menu are separate glass views
+                // so opening the menu morphs only the "•••" button and keeps the progress bar visible.
+                HStack(spacing: 10) {
+                    HStack(spacing: 10) {
+                        Text(formatPlayerTime(displayPosition))
+                            .font(.caption.monospacedDigit().weight(.medium))
+                            .foregroundStyle(.white.opacity(0.92))
+                            .fixedSize()
+
+                        LiquidGlassScrubber(
+                            position: displayPosition,
+                            duration: session.duration,
+                            isScrubbing: $isScrubbing,
+                            scrubPosition: $scrubPosition,
+                            onScrubStarted: {
+                                autoHideTask?.cancel()
+                            },
+                            onSeekCommit: { target in
+                                session.seek(to: target)
+                                scheduleControlsAutoHide()
+                            }
+                        )
+
+                        Text("-\(formatPlayerTime(max(0, session.duration - displayPosition)))")
+                            .font(.caption.monospacedDigit().weight(.medium))
+                            .foregroundStyle(.white.opacity(0.78))
+                            .fixedSize()
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 40)
+                    .glassEffect(.regular.tint(.black.opacity(0.32)).interactive(), in: .capsule)
+
+                    moreOptionsMenu
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12)
+            }
+
+            // Center Play/Pause + ±10s controls
+            if !session.isLoading && session.errorMessage == nil {
+                HStack(spacing: 28) {
+                    Button {
+                        session.seekRelative(-10)
+                        scheduleControlsAutoHide()
+                    } label: {
+                        Image(systemName: "gobackward.10")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 48, height: 48)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.tint(.black.opacity(0.32)).interactive(), in: .circle)
+                    .accessibilityLabel("Назад на 10 секунд")
+
+                    Button {
+                        session.togglePlayPause()
+                        revealControlsAndScheduleHide()
+                    } label: {
+                        Image(systemName: session.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.title.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 62, height: 62)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.tint(.black.opacity(0.32)).interactive(), in: .circle)
+                    .accessibilityLabel(session.isPlaying ? "Пауза" : "Воспроизвести")
+
+                    Button {
+                        session.seekRelative(10)
+                        scheduleControlsAutoHide()
+                    } label: {
+                        Image(systemName: "goforward.10")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 48, height: 48)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.tint(.black.opacity(0.32)).interactive(), in: .circle)
+                    .accessibilityLabel("Вперёд на 10 секунд")
+                }
+            }
+        }
+    }
+
+    private var moreOptionsMenu: some View {
+        Menu {
+            Menu {
+                ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
+                    Button {
+                        session.setPlaybackRate(Float(rate))
+                        scheduleControlsAutoHide()
+                    } label: {
+                        if abs(Double(session.playbackRate) - rate) < 0.01 {
+                            Label(formatPlaybackSpeed(rate), systemImage: "checkmark")
+                        } else {
+                            Text(formatPlaybackSpeed(rate))
+                        }
+                    }
+                }
+            } label: {
+                Label("Скорость", systemImage: "speedometer")
+            }
+
+            if !session.audioOptions.isEmpty {
+                Menu {
+                    ForEach(session.audioOptions) { opt in
+                        Button {
+                            session.selectAudioOption(opt.id)
+                            scheduleControlsAutoHide()
+                        } label: {
+                            if session.selectedAudioOptionIndex == opt.id {
+                                Label(opt.title, systemImage: "checkmark")
+                            } else {
+                                Text(opt.title)
+                            }
+                        }
+                    }
+                } label: {
+                    Label("Аудио", systemImage: "waveform")
+                }
+            }
+
+            if !session.subtitleOptions.isEmpty {
+                Menu {
+                    Button {
+                        session.selectSubtitleOption(nil)
+                        scheduleControlsAutoHide()
+                    } label: {
+                        if session.selectedSubtitleOptionIndex == nil {
+                            Label("Выкл", systemImage: "checkmark")
+                        } else {
+                            Text("Выкл")
+                        }
+                    }
+                    ForEach(session.subtitleOptions) { opt in
+                        Button {
+                            session.selectSubtitleOption(opt.id)
+                            scheduleControlsAutoHide()
+                        } label: {
+                            if session.selectedSubtitleOptionIndex == opt.id {
+                                Label(opt.title, systemImage: "checkmark")
+                            } else {
+                                Text(opt.title)
+                            }
+                        }
+                    }
+                } label: {
+                    Label("Субтитры", systemImage: "captions.bubble")
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 40, height: 40)
+                .contentShape(.circle)
+        }
+        .glassEffect(.regular.tint(.black.opacity(0.32)).interactive(), in: .circle)
+        .accessibilityLabel("Дополнительные параметры")
+    }
+
+    private func toggleControlsVisibility() {
+        if controlsVisible {
+            autoHideTask?.cancel()
+            controlsVisible = false
+        } else {
+            revealControlsAndScheduleHide()
+        }
+    }
+
+    private func revealControlsAndScheduleHide() {
+        controlsVisible = true
+        scheduleControlsAutoHide()
+    }
+
+    private func scheduleControlsAutoHide() {
+        autoHideTask?.cancel()
+        guard session.isPlaying && !isScrubbing else { return }
+        autoHideTask = Task {
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard !Task.isCancelled else { return }
+            if session.isPlaying && !isScrubbing {
+                controlsVisible = false
+            }
+        }
+    }
+
+    private func formatPlayerTime(_ seconds: Double) -> String {
+        guard seconds.isFinite && seconds >= 0 else { return "00:00" }
+        let total = Int(seconds.rounded(.down))
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 {
+            return String(format: "%d:%02d:%02d", h, m, s)
+        }
+        return String(format: "%02d:%02d", m, s)
+    }
+
+    private func formatPlaybackSpeed(_ rate: Double) -> String {
+        if abs(rate - 1.0) < 0.01 { return "1× (Обычная)" }
+        if rate.truncatingRemainder(dividingBy: 1.0) == 0 {
+            return "\(Int(rate))×"
+        }
+        return String(format: "%g×", rate)
     }
 }
 
-private struct IOSAVPlayerViewControllerRepresentable: UIViewControllerRepresentable {
+private struct LiquidGlassScrubber: View {
+    let position: Double
+    let duration: Double
+    @Binding var isScrubbing: Bool
+    @Binding var scrubPosition: Double
+    let onScrubStarted: () -> Void
+    let onSeekCommit: (Double) -> Void
+
+    private var fraction: Double {
+        guard duration > 0 else { return 0 }
+        return min(max(0, position / duration), 1)
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = max(proxy.size.width, 1)
+            let trackHeight: CGFloat = isScrubbing ? 10 : 6
+            let filledWidth = max(trackHeight, width * fraction)
+
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.white.opacity(0.26))
+                    .frame(height: trackHeight)
+
+                Capsule()
+                    .fill(Color.white)
+                    .frame(width: min(width, filledWidth), height: trackHeight)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        if !isScrubbing {
+                            isScrubbing = true
+                            onScrubStarted()
+                        }
+                        let ratio = min(max(0, value.location.x / width), 1)
+                        scrubPosition = ratio * max(duration, 0)
+                    }
+                    .onEnded { value in
+                        let ratio = min(max(0, value.location.x / width), 1)
+                        let target = ratio * max(duration, 0)
+                        scrubPosition = target
+                        isScrubbing = false
+                        onSeekCommit(target)
+                    }
+            )
+            .animation(.easeOut(duration: 0.14), value: isScrubbing)
+        }
+        .frame(height: 28)
+    }
+}
+
+private final class PlayerLayerContainerView: UIView {
+    override class var layerClass: AnyClass { AVPlayerLayer.self }
+
+    var playerLayer: AVPlayerLayer {
+        // swiftlint:disable:next force_cast
+        layer as! AVPlayerLayer
+    }
+}
+
+private final class FullscreenAVPlayerViewController: AVPlayerViewController {
+    var onDismissCleanup: (() -> Void)?
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isBeingDismissed || isMovingFromParent {
+            onDismissCleanup?()
+        }
+    }
+}
+
+private struct IOSPlayerSurfaceRepresentable: UIViewRepresentable {
     @ObservedObject var session: PlayerSession
+    let fullscreenRequestToken: Int
 
     func makeCoordinator() -> Coordinator {
         Coordinator(session: session)
     }
 
-    func makeUIViewController(context: Context) -> AVPlayerViewController {
-        let controller = AVPlayerViewController()
-        controller.player = session.player
-        controller.allowsPictureInPicturePlayback = true
-        controller.canStartPictureInPictureAutomaticallyFromInline = true
-        controller.showsPlaybackControls = true
-        controller.updatesNowPlayingInfoCenter = false
-        controller.delegate = context.coordinator
-        controller.view.backgroundColor = .black
-        return controller
+    func makeUIView(context: Context) -> PlayerLayerContainerView {
+        let view = PlayerLayerContainerView(frame: .zero)
+        view.backgroundColor = .black
+        view.playerLayer.backgroundColor = UIColor.black.cgColor
+        view.playerLayer.videoGravity = .resizeAspect
+        view.playerLayer.player = session.player
+
+        context.coordinator.surfaceView = view
+        context.coordinator.setupPiPIfSupported(for: view.playerLayer)
+        context.coordinator.lastHandledFullscreenToken = fullscreenRequestToken
+        return view
     }
 
-    func updateUIViewController(_ uiViewController: AVPlayerViewController, context: Context) {
-        if uiViewController.player !== session.player {
-            uiViewController.player = session.player
+    func updateUIView(_ uiView: PlayerLayerContainerView, context: Context) {
+        context.coordinator.surfaceView = uiView
+        if !context.coordinator.isPresentingFullscreen &&
+            !session.isPiPActive &&
+            uiView.playerLayer.player !== session.player {
+            uiView.playerLayer.player = session.player
+        }
+
+        if fullscreenRequestToken != context.coordinator.lastHandledFullscreenToken {
+            context.coordinator.lastHandledFullscreenToken = fullscreenRequestToken
+            Task { @MainActor in
+                context.coordinator.presentNativeFullscreen(from: uiView)
+            }
         }
     }
 
     @MainActor
-    final class Coordinator: NSObject, @preconcurrency AVPlayerViewControllerDelegate {
+    final class Coordinator: NSObject, @preconcurrency AVPictureInPictureControllerDelegate, @preconcurrency AVPlayerViewControllerDelegate {
         let session: PlayerSession
+        weak var surfaceView: PlayerLayerContainerView?
+        var pipController: AVPictureInPictureController?
+        var pipPossibleObserver: NSKeyValueObservation?
+        var isPresentingFullscreen: Bool = false
+        var lastHandledFullscreenToken: Int = 0
         private var isRestoringUI = false
 
         init(session: PlayerSession) {
             self.session = session
         }
 
+        deinit {
+            pipPossibleObserver?.invalidate()
+        }
+
+        func setupPiPIfSupported(for layer: AVPlayerLayer) {
+            guard AVPictureInPictureController.isPictureInPictureSupported(),
+                  let pip = AVPictureInPictureController(playerLayer: layer) else {
+                session.isPiPPossible = false
+                session.pipControllerRef = nil
+                return
+            }
+            pip.canStartPictureInPictureAutomaticallyFromInline = true
+            pip.delegate = self
+            self.pipController = pip
+            session.pipControllerRef = pip
+            session.isPiPPossible = pip.isPictureInPicturePossible
+            pipPossibleObserver = pip.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak self] controller, _ in
+                let possible = controller.isPictureInPicturePossible
+                Task { @MainActor [weak self] in
+                    self?.session.isPiPPossible = possible
+                }
+            }
+        }
+
+        func presentNativeFullscreen(from view: PlayerLayerContainerView) {
+            guard !isPresentingFullscreen,
+                  let presenter = findTopMostViewController(from: view) else {
+                return
+            }
+            isPresentingFullscreen = true
+            session.isWindowFullscreen = true
+            view.playerLayer.player = nil
+
+            let avpvc = FullscreenAVPlayerViewController()
+            avpvc.player = session.player
+            avpvc.showsPlaybackControls = true
+            avpvc.allowsPictureInPicturePlayback = true
+            avpvc.updatesNowPlayingInfoCenter = false
+            avpvc.delegate = self
+            avpvc.modalPresentationStyle = .fullScreen
+            avpvc.onDismissCleanup = { [weak self, weak avpvc] in
+                guard let self else { return }
+                self.isPresentingFullscreen = false
+                self.session.isWindowFullscreen = false
+                if !self.session.isPiPActive {
+                    avpvc?.player = nil
+                    self.surfaceView?.playerLayer.player = self.session.player
+                }
+            }
+
+            presenter.present(avpvc, animated: true)
+        }
+
+        private func findTopMostViewController(from view: UIView) -> UIViewController? {
+            var responder: UIResponder? = view
+            var baseVC: UIViewController?
+            while let next = responder?.next {
+                if let vc = next as? UIViewController {
+                    baseVC = vc
+                    break
+                }
+                responder = next
+            }
+            if baseVC == nil {
+                baseVC = view.window?.rootViewController
+            }
+            var top = baseVC
+            while let presented = top?.presentedViewController, !presented.isBeingDismissed {
+                top = presented
+            }
+            return top
+        }
+
+        // MARK: - AVPictureInPictureControllerDelegate
+
+        func pictureInPictureControllerWillStartPictureInPicture(
+            _ pictureInPictureController: AVPictureInPictureController
+        ) {
+            isRestoringUI = false
+            session.isPiPActive = true
+        }
+
+        func pictureInPictureController(
+            _ pictureInPictureController: AVPictureInPictureController,
+            restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
+        ) {
+            isRestoringUI = true
+            session.restorePlayerPageFromPiP()
+            completionHandler(true)
+        }
+
+        func pictureInPictureControllerDidStopPictureInPicture(
+            _ pictureInPictureController: AVPictureInPictureController
+        ) {
+            let wasRestoring = isRestoringUI
+            isRestoringUI = false
+            session.isPiPActive = false
+            if !wasRestoring, session.appState?.isOnPlayerPage != true {
+                session.stopAndCleanup()
+            } else if !isPresentingFullscreen {
+                surfaceView?.playerLayer.player = session.player
+            }
+        }
+
+        // MARK: - AVPlayerViewControllerDelegate (for fullscreen PiP)
+
         func playerViewControllerWillStartPictureInPicture(
             _ playerViewController: AVPlayerViewController
         ) {
-            self.isRestoringUI = false
-            self.session.isPiPActive = true
+            isRestoringUI = false
+            session.isPiPActive = true
         }
 
         func playerViewController(
             _ playerViewController: AVPlayerViewController,
             restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
         ) {
-            self.isRestoringUI = true
-            self.session.restorePlayerPageFromPiP()
+            isRestoringUI = true
+            session.restorePlayerPageFromPiP()
             completionHandler(true)
         }
 
         func playerViewControllerDidStopPictureInPicture(
             _ playerViewController: AVPlayerViewController
         ) {
-            let wasRestoring = self.isRestoringUI
-            self.isRestoringUI = false
-            self.session.isPiPActive = false
-            if !wasRestoring, self.session.appState?.isOnPlayerPage != true {
-                self.session.stopAndCleanup()
+            let wasRestoring = isRestoringUI
+            isRestoringUI = false
+            session.isPiPActive = false
+            if !wasRestoring, session.appState?.isOnPlayerPage != true {
+                session.stopAndCleanup()
+            } else if !isPresentingFullscreen {
+                surfaceView?.playerLayer.player = session.player
             }
         }
     }

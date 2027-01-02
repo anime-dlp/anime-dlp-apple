@@ -132,6 +132,64 @@ class AppleBridgeTests(unittest.TestCase):
         self.assertTrue(macos_bridge.toggle_favorite(json.dumps(item_with_id, ensure_ascii=False)))
         self.assertEqual(json.loads(macos_bridge.get_favorite_ids()), ["54321"])
 
+    def test_load_anime_details_exports_score_without_rating_row_and_reviews_bridge(self):
+        from unittest.mock import patch
+
+        item = {
+            "title": "Фрирен",
+            "shikimori_id": "52991",
+            "year": 2023,
+            "type": "anime-serial",
+            "material_data": {
+                "anime_description": "Описание тайтла",
+                "anime_kind": "tv",
+                "anime_status": "released",
+                "shikimori_rating": 9.24,
+                "shikimori_votes": 72693,
+                "anime_studios": ["Madhouse"],
+            },
+        }
+        with patch("anime_dlp.core.prefetch.get_or_fetch", return_value={"translations": [], "series_count": 28}), \
+             patch("anime_dlp.core.anime_service.get_shikimori_rating", return_value={"score": 8.85, "votes": 72929}):
+            details = json.loads(macos_bridge.load_anime_details(json.dumps(item, ensure_ascii=False)))
+
+        labels = [row["label"] for row in details["detail_rows"]]
+        self.assertIn("Тип", labels)
+        self.assertIn("Студия", labels)
+        self.assertNotIn("Рейтинг", labels)
+        self.assertAlmostEqual(details["score"], 8.85)
+        self.assertEqual(details["votes"], 72929)
+
+        mock_reviews = {
+            "counts": {"all": 10, "positive": 7, "neutral": 2, "negative": 1},
+            "opinion": "all",
+            "page": 1,
+            "has_next": False,
+            "reviews": [
+                {
+                    "id": "1",
+                    "author": "Tester",
+                    "avatar_url": None,
+                    "opinion": "positive",
+                    "opinion_label": "Положительный",
+                    "author_score": 10,
+                    "author_status": "Просмотрено",
+                    "author_status_key": "completed",
+                    "votes_for": 5,
+                    "votes_against": 1,
+                    "comments_count": 0,
+                    "created_at": "10 декабря 2026",
+                    "created_at_iso": "2026-12-10T00:00:00+03:00",
+                    "body": "Отлично",
+                }
+            ],
+        }
+        with patch("anime_dlp.core.shikimori_reviews.get_shikimori_reviews", return_value=mock_reviews) as mock_get:
+            res = json.loads(macos_bridge.load_shikimori_reviews("52991", None, "all", 1))
+        mock_get.assert_called_once_with("52991", None, opinion="all", page=1)
+        self.assertEqual(res["counts"]["all"], 10)
+        self.assertEqual(res["reviews"][0]["author"], "Tester")
+
 
 if __name__ == "__main__":
     unittest.main()
