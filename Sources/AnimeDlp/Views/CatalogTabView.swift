@@ -95,6 +95,9 @@ struct CatalogGridView: View {
                 nextCursor = page.nextCursor
                 hasLoadedInitial = true
                 isLoading = false
+                if currentGenre == nil && cursor == nil {
+                    appState.notifyMainCatalogLoaded()
+                }
             } catch {
                 guard expectedGen == generation else { return }
                 hasLoadedInitial = true

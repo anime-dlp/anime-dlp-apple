@@ -237,6 +237,37 @@ class AppleBridgeTests(unittest.TestCase):
             comms = json.loads(macos_bridge.load_shikimori_comments("16498", None, 1, 20, False))
             self.assertEqual(comms["comments"][0]["author"], "Tester")
 
+    def test_clear_all_caches_closes_shorts_sessions_and_prefetch_bridge(self):
+        from unittest.mock import MagicMock, patch
+
+        fake_session = MagicMock()
+        with patch("anime_dlp.core.shorts.ShortsFeedSession", return_value=fake_session):
+            init = json.loads(macos_bridge.create_shorts_session(720))
+            sid = init["session_id"]
+            self.assertIn(sid, macos_bridge._shorts_sessions)
+
+            with patch("anime_dlp.core.refresh.clear_all_caches") as mock_refresh:
+                macos_bridge.clear_all_caches()
+                mock_refresh.assert_called_once()
+
+            fake_session.close.assert_called_once()
+            self.assertEqual(macos_bridge._shorts_sessions, {})
+
+        with patch("anime_dlp.core.shorts.start_background_prefetch", return_value=True) as mock_start, \
+             patch("anime_dlp.core.shorts.cancel_background_prefetch") as mock_cancel, \
+             patch("anime_dlp.core.shorts.prefetched_clips_count", return_value=2), \
+             patch("anime_dlp.core.prefetch.is_idle", return_value=True):
+            self.assertTrue(macos_bridge.start_shorts_prefetch(4, 720))
+            mock_start.assert_called_once_with(target_count=4, preferred_quality=720)
+            status = json.loads(macos_bridge.get_shorts_prefetch_status())
+            self.assertEqual(status, {"ready_count": 2, "info_prefetch_idle": True})
+            macos_bridge.cancel_shorts_prefetch(True)
+            mock_cancel.assert_called_once_with(clear_queue=True)
+
+        macos_bridge.set_setting_value("clips_prefetch", "false")
+        s = json.loads(macos_bridge.get_settings())
+        self.assertFalse(s["clips_prefetch"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -475,6 +475,7 @@ final class PythonBridge: @unchecked Sendable {
 
     func clearAllCaches() async throws {
         imageMemoryCache.removeAllObjects()
+        URLCache.shared.removeAllCachedResponses()
         try await runAsync {
             try self.withGIL { bridge in
                 _ = try bridge.clear_all_caches.throwing.dynamicallyCall(withArguments: [])
@@ -861,6 +862,38 @@ final class PythonBridge: @unchecked Sendable {
                 )
             }
         }
+    }
+
+    func startShortsPrefetch(count: Int = 4, preferredQuality: Int = 720) async -> Bool {
+        (try? await runAsync(qos: .background) {
+            try self.withGIL { bridge in
+                let res = try bridge.start_shorts_prefetch.throwing.dynamicallyCall(
+                    withArguments: count, preferredQuality
+                )
+                return Bool(res) ?? false
+            }
+        }) ?? false
+    }
+
+    func cancelShortsPrefetch(clearQueue: Bool = false) async {
+        _ = try? await runAsync(qos: .background) {
+            try self.withGIL { bridge in
+                _ = try bridge.cancel_shorts_prefetch.throwing.dynamicallyCall(
+                    withArguments: clearQueue
+                )
+            }
+        }
+    }
+
+    func getShortsPrefetchStatus() async -> ShortsPrefetchStatusDTO {
+        (try? await runAsync(qos: .background) {
+            try self.withGIL { bridge in
+                let res = try bridge.get_shorts_prefetch_status.throwing.dynamicallyCall(
+                    withArguments: []
+                )
+                return try self.decodeJSON(ShortsPrefetchStatusDTO.self, from: res)
+            }
+        }) ?? ShortsPrefetchStatusDTO(readyCount: 0, infoPrefetchIdle: false)
     }
 }
 

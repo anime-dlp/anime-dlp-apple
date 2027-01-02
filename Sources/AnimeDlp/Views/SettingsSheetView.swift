@@ -211,6 +211,32 @@ struct SettingsSheetView: View {
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 12)
+
+                        Divider().padding(.leading, 16)
+
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Фоновая предзагрузка клипов")
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(themeManager.colors.primaryText)
+                                Text("Заранее подготавливать клипы в фоне с минимальным приоритетом после загрузки каталога")
+                                    .font(.caption)
+                                    .foregroundStyle(themeManager.colors.secondaryText)
+                            }
+                            Spacer()
+                            Toggle(
+                                "",
+                                isOn: Binding(
+                                    get: { appState.settings.clipsPrefetch },
+                                    set: { appState.updateClipsPrefetch($0) }
+                                )
+                            )
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .tint(themeManager.colors.accent)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
                     }
 
                     // 4. Резервное копирование
@@ -266,7 +292,7 @@ struct SettingsSheetView: View {
             }
         }
         #if os(macOS)
-        .frame(width: 600, height: 540)
+        .frame(width: 600, height: 590)
         #endif
         .background(themeManager.colors.windowBackground)
         .tint(themeManager.colors.accent)

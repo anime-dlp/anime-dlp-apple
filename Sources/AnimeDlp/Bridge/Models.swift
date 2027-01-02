@@ -342,19 +342,22 @@ struct SettingsDTO: Codable, Equatable {
     var downloadDir: String
     var askDownloadFolder: Bool
     var clipsAutoAdvance: Bool
+    var clipsPrefetch: Bool
 
     init(
         theme: String,
         palette: String,
         downloadDir: String,
         askDownloadFolder: Bool,
-        clipsAutoAdvance: Bool = true
+        clipsAutoAdvance: Bool = true,
+        clipsPrefetch: Bool = true
     ) {
         self.theme = theme
         self.palette = palette
         self.downloadDir = downloadDir
         self.askDownloadFolder = askDownloadFolder
         self.clipsAutoAdvance = clipsAutoAdvance
+        self.clipsPrefetch = clipsPrefetch
     }
 
     init(from decoder: Decoder) throws {
@@ -364,6 +367,7 @@ struct SettingsDTO: Codable, Equatable {
         self.downloadDir = try container.decode(String.self, forKey: .downloadDir)
         self.askDownloadFolder = try container.decode(Bool.self, forKey: .askDownloadFolder)
         self.clipsAutoAdvance = try container.decodeIfPresent(Bool.self, forKey: .clipsAutoAdvance) ?? true
+        self.clipsPrefetch = try container.decodeIfPresent(Bool.self, forKey: .clipsPrefetch) ?? true
     }
 
     enum CodingKeys: String, CodingKey {
@@ -372,6 +376,17 @@ struct SettingsDTO: Codable, Equatable {
         case downloadDir = "download_dir"
         case askDownloadFolder = "ask_download_folder"
         case clipsAutoAdvance = "clips_auto_advance"
+        case clipsPrefetch = "clips_prefetch"
+    }
+}
+
+struct ShortsPrefetchStatusDTO: Codable {
+    let readyCount: Int
+    let infoPrefetchIdle: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case readyCount = "ready_count"
+        case infoPrefetchIdle = "info_prefetch_idle"
     }
 }
 

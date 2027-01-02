@@ -53,6 +53,8 @@ final class AppState: ObservableObject {
 
     /// Increments when "Обновить" clears caches so tabs reload from network.
     @Published var refreshGeneration: Int = 0
+    /// Increments when the first page of the main catalog finishes loading.
+    @Published var mainCatalogLoadedGeneration: Int = 0
     /// Increments when favorites or backup change.
     @Published var favoritesGeneration: Int = 0
     /// Increments when watch history changes (player progress / completion / backup import).
@@ -161,6 +163,10 @@ final class AppState: ObservableObject {
 
     func notifyWatchHistoryChanged() {
         watchHistoryGeneration &+= 1
+    }
+
+    func notifyMainCatalogLoaded() {
+        mainCatalogLoadedGeneration &+= 1
     }
 
     func notifyFavoritesChanged() {
@@ -360,6 +366,14 @@ final class AppState: ObservableObject {
         settings.clipsAutoAdvance = enabled
         Task {
             try? await PythonBridge.shared.setSetting(key: "clips_auto_advance", value: enabled)
+        }
+    }
+
+    func updateClipsPrefetch(_ enabled: Bool) {
+        guard settings.clipsPrefetch != enabled else { return }
+        settings.clipsPrefetch = enabled
+        Task {
+            try? await PythonBridge.shared.setSetting(key: "clips_prefetch", value: enabled)
         }
     }
 

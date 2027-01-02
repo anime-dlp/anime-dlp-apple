@@ -6,6 +6,8 @@ struct MainWindowView: View {
     @ObservedObject var playerSession: PlayerSession
 
     @Environment(\.colorScheme) private var systemColorScheme
+    @StateObject private var mainClipsViewModel = ShortsFeedViewModel()
+    @State private var clipsPrefetchTask: Task<Void, Never>?
 
     var body: some View {
         ZStack {
@@ -84,11 +86,95 @@ struct MainWindowView: View {
         .onChange(of: appState.tabPaths) { _, _ in
             syncNavigationHandoff()
         }
+        .onChange(of: appState.refreshGeneration) { _, _ in
+            clipsPrefetchTask?.cancel()
+            clipsPrefetchTask = nil
+            if isClipsActivelyVisible {
+                mainClipsViewModel.restartFeed()
+            } else {
+                mainClipsViewModel.clearLoadedClips()
+            }
+        }
+        .onChange(of: appState.mainCatalogLoadedGeneration) { _, _ in
+            scheduleLowPriorityClipsPrefetch()
+        }
+        .onChange(of: appState.settings.clipsPrefetch) { _, enabled in
+            if enabled {
+                scheduleLowPriorityClipsPrefetch()
+            } else {
+                clipsPrefetchTask?.cancel()
+                clipsPrefetchTask = nil
+                Task {
+                    await PythonBridge.shared.cancelShortsPrefetch(clearQueue: true)
+                }
+                if mainClipsViewModel.isPrewarmedOnly {
+                    mainClipsViewModel.clearLoadedClips()
+                }
+            }
+        }
+        .onChange(of: isClipsActivelyVisible) { _, active in
+            if active {
+                clipsPrefetchTask?.cancel()
+                clipsPrefetchTask = nil
+            }
+        }
         .onContinueUserActivity(HandoffActivityType.watch) { activity in
             HandoffManager.shared.handleIncomingActivity(activity)
         }
         .onContinueUserActivity(HandoffActivityType.viewAnime) { activity in
             HandoffManager.shared.handleIncomingActivity(activity)
+        }
+    }
+
+    private func scheduleLowPriorityClipsPrefetch() {
+        clipsPrefetchTask?.cancel()
+        clipsPrefetchTask = nil
+        guard appState.settings.clipsPrefetch,
+              !isClipsActivelyVisible,
+              !mainClipsViewModel.hasActiveOrLoadedClips,
+              !appState.isRefreshing else {
+            return
+        }
+
+        let startRefreshGen = appState.refreshGeneration
+        clipsPrefetchTask = Task(priority: .background) {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled,
+                  appState.refreshGeneration == startRefreshGen,
+                  appState.settings.clipsPrefetch,
+                  !isClipsActivelyVisible,
+                  !mainClipsViewModel.hasActiveOrLoadedClips,
+                  !appState.isRefreshing else {
+                return
+            }
+
+            let started = await PythonBridge.shared.startShortsPrefetch(count: 4, preferredQuality: 720)
+            guard started, !Task.isCancelled else { return }
+
+            for _ in 0..<25 {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard !Task.isCancelled,
+                      appState.refreshGeneration == startRefreshGen,
+                      appState.settings.clipsPrefetch,
+                      !isClipsActivelyVisible,
+                      !mainClipsViewModel.hasActiveOrLoadedClips,
+                      !appState.isRefreshing else {
+                    return
+                }
+                let status = await PythonBridge.shared.getShortsPrefetchStatus()
+                if status.readyCount >= 1 && status.infoPrefetchIdle {
+                    guard !Task.isCancelled,
+                          appState.refreshGeneration == startRefreshGen,
+                          appState.settings.clipsPrefetch,
+                          !isClipsActivelyVisible,
+                          !mainClipsViewModel.hasActiveOrLoadedClips,
+                          !appState.isRefreshing else {
+                        return
+                    }
+                    await mainClipsViewModel.prewarmFirstClipSilently()
+                    return
+                }
+            }
         }
     }
 
@@ -293,7 +379,7 @@ struct MainWindowView: View {
             .iosTopBarScrim(windowBackground: themeManager.colors.windowBackground)
 
         case .animeClips(let item, let translation):
-            ClipsTabView(
+            ScopedClipsRouteView(
                 isTabActive: isAnimeClipsRouteActive,
                 scopedAnime: item,
                 scopedTranslation: translation
@@ -334,7 +420,7 @@ struct MainWindowView: View {
         case .catalog:
             CatalogTabView()
         case .clips:
-            ClipsTabView(isTabActive: isClipsActivelyVisible)
+            ClipsTabView(viewModel: mainClipsViewModel, isTabActive: isClipsActivelyVisible)
         case .categories:
             CategoriesTabView()
         case .favorites:

@@ -249,6 +249,15 @@ def search_anime_items(query: str) -> str:
 
 
 def clear_all_caches() -> None:
+    with _shorts_lock:
+        active_sessions = list(_shorts_sessions.values())
+        _shorts_sessions.clear()
+    for session in active_sessions:
+        try:
+            session.close()
+        except Exception:
+            pass
+
     from anime_dlp.core.refresh import clear_all_caches as _clear
 
     _clear()
@@ -910,3 +919,32 @@ def close_shorts_session(session_id: int) -> None:
         session = _shorts_sessions.pop(int(session_id), None)
     if session is not None:
         session.close()
+
+
+def start_shorts_prefetch(count: int = 4, preferred_quality: int = 720) -> bool:
+    from anime_dlp.core import shorts
+
+    return bool(
+        shorts.start_background_prefetch(
+            target_count=int(count),
+            preferred_quality=int(preferred_quality),
+        )
+    )
+
+
+def cancel_shorts_prefetch(clear_queue: bool = False) -> None:
+    from anime_dlp.core import shorts
+
+    shorts.cancel_background_prefetch(clear_queue=bool(clear_queue))
+
+
+def get_shorts_prefetch_status() -> str:
+    from anime_dlp.core import prefetch, shorts
+
+    return json.dumps(
+        {
+            "ready_count": int(shorts.prefetched_clips_count()),
+            "info_prefetch_idle": bool(prefetch.is_idle()),
+        },
+        ensure_ascii=False,
+    )

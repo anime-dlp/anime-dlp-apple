@@ -9,6 +9,7 @@ final class ShortsFeedViewModel: ObservableObject {
     @Published private(set) var isInitialLoading: Bool = false
     @Published private(set) var isLoadingMore: Bool = false
     @Published private(set) var isAcceleratedMode: Bool = false
+    @Published private(set) var isPrewarmedOnly: Bool = false
     @Published private(set) var errorMessage: String?
     @Published private(set) var topicMetaBySid: [String: ShikimoriTopicMetaDTO] = [:]
 
@@ -77,6 +78,10 @@ final class ShortsFeedViewModel: ObservableObject {
         return idx + 1 < clips.count
     }
 
+    var hasActiveOrLoadedClips: Bool {
+        sessionId != nil || isStarting || !clips.isEmpty
+    }
+
     func configure(autoAdvance: Bool, allowedToPlay: Bool) {
         self.autoAdvance = autoAdvance
         self.isAllowedToPlay = allowedToPlay
@@ -102,6 +107,7 @@ final class ShortsFeedViewModel: ObservableObject {
         isInitialLoading = true
         isLoadingMore = false
         isAcceleratedMode = true
+        isPrewarmedOnly = false
         errorMessage = nil
 
         let oldSession = sessionId
@@ -109,6 +115,8 @@ final class ShortsFeedViewModel: ObservableObject {
         playerPool.teardownAll()
         clips = []
         activeClipId = nil
+        topicMetaBySid.removeAll()
+        fetchedTopicMetaSids.removeAll()
         feedbackSentForClip.removeAll()
 
         Task {
@@ -154,6 +162,94 @@ final class ShortsFeedViewModel: ObservableObject {
                 self.isInitialLoading = false
                 self.errorMessage = "Не удалось загрузить клипы: \(error.localizedDescription)"
             }
+        }
+    }
+
+    func clearLoadedClips() {
+        loadGeneration &+= 1
+        refillTask?.cancel()
+        refillTask = nil
+
+        isStarting = false
+        isInitialLoading = false
+        isLoadingMore = false
+        isAcceleratedMode = false
+        isPrewarmedOnly = false
+        errorMessage = nil
+
+        let oldSession = sessionId
+        sessionId = nil
+        playerPool.teardownAll()
+        clips = []
+        activeClipId = nil
+        topicMetaBySid.removeAll()
+        fetchedTopicMetaSids.removeAll()
+        feedbackSentForClip.removeAll()
+
+        if let oldSession {
+            Task {
+                await PythonBridge.shared.closeShortsSession(sessionId: oldSession)
+            }
+        }
+    }
+
+    func markEnteredByUser() {
+        guard isPrewarmedOnly else { return }
+        isPrewarmedOnly = false
+        if let idx = activeIndex {
+            prefetchTopicMetaAround(index: idx)
+        }
+        ensureBufferFilled()
+    }
+
+    func prewarmFirstClipSilently() async {
+        guard scopedAnime == nil, sessionId == nil, !isStarting, clips.isEmpty else { return }
+        let gen = loadGeneration
+        isStarting = true
+        isPrewarmedOnly = true
+        errorMessage = nil
+
+        do {
+            let initDTO = try await PythonBridge.shared.createShortsSession(
+                preferredQuality: highQuality
+            )
+            guard gen == self.loadGeneration else {
+                await PythonBridge.shared.closeShortsSession(sessionId: initDTO.sessionId)
+                return
+            }
+
+            let firstBatch = try await PythonBridge.shared.nextShortsBatch(
+                sessionId: initDTO.sessionId,
+                count: 1,
+                preferredQuality: highQuality
+            )
+            guard gen == self.loadGeneration else {
+                await PythonBridge.shared.closeShortsSession(sessionId: initDTO.sessionId)
+                return
+            }
+
+            guard let first = firstBatch.first else {
+                self.isStarting = false
+                self.isPrewarmedOnly = false
+                await PythonBridge.shared.closeShortsSession(sessionId: initDTO.sessionId)
+                return
+            }
+
+            self.sessionId = initDTO.sessionId
+            self.clips = [first]
+            self.activeClipId = first.clipId
+            self.isStarting = false
+            self.isInitialLoading = false
+            self.syncPlayerWindowAndUpgrades()
+
+            if !self.isPrewarmedOnly {
+                self.prefetchTopicMetaAround(index: 0)
+                self.ensureBufferFilled()
+            }
+        } catch {
+            guard gen == self.loadGeneration else { return }
+            self.isStarting = false
+            self.isPrewarmedOnly = false
         }
     }
 

@@ -3,10 +3,32 @@ import SwiftUI
 import UIKit
 #endif
 
-struct ClipsTabView: View {
+struct ScopedClipsRouteView: View {
     let isTabActive: Bool
-    let scopedAnime: AnimeItem?
-    let scopedTranslation: TranslationOptionDTO?
+    @StateObject private var viewModel: ShortsFeedViewModel
+
+    init(
+        isTabActive: Bool,
+        scopedAnime: AnimeItem,
+        scopedTranslation: TranslationOptionDTO?
+    ) {
+        self.isTabActive = isTabActive
+        _viewModel = StateObject(
+            wrappedValue: ShortsFeedViewModel(
+                scopedAnime: scopedAnime,
+                scopedTranslation: scopedTranslation
+            )
+        )
+    }
+
+    var body: some View {
+        ClipsTabView(viewModel: viewModel, isTabActive: isTabActive)
+    }
+}
+
+struct ClipsTabView: View {
+    @ObservedObject var viewModel: ShortsFeedViewModel
+    let isTabActive: Bool
 
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var themeManager: ThemeManager
@@ -15,23 +37,10 @@ struct ClipsTabView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
 
-    @StateObject private var viewModel: ShortsFeedViewModel
     @State private var commentsClip: ShortsClipDTO?
 
-    init(
-        isTabActive: Bool,
-        scopedAnime: AnimeItem? = nil,
-        scopedTranslation: TranslationOptionDTO? = nil
-    ) {
-        self.isTabActive = isTabActive
-        self.scopedAnime = scopedAnime
-        self.scopedTranslation = scopedTranslation
-        _viewModel = StateObject(
-            wrappedValue: ShortsFeedViewModel(
-                scopedAnime: scopedAnime,
-                scopedTranslation: scopedTranslation
-            )
-        )
+    private var scopedAnime: AnimeItem? {
+        viewModel.scopedAnime
     }
 
     private var effectivelyActive: Bool {
@@ -187,11 +196,16 @@ struct ClipsTabView: View {
             #endif
         }
         .onAppear {
+            if isTabActive {
+                viewModel.markEnteredByUser()
+            }
             viewModel.configure(
                 autoAdvance: appState.settings.clipsAutoAdvance,
                 allowedToPlay: isTabActive && scenePhase == .active
             )
-            viewModel.startIfNeeded()
+            if isTabActive {
+                viewModel.startIfNeeded()
+            }
         }
         .onChange(of: viewModel.activeClipId) { _, newId in
             viewModel.handleActiveClipChanged(to: newId)
@@ -205,10 +219,16 @@ struct ClipsTabView: View {
             }
         }
         .onChange(of: isTabActive) { _, active in
+            if active {
+                viewModel.markEnteredByUser()
+            }
             viewModel.configure(
                 autoAdvance: appState.settings.clipsAutoAdvance,
                 allowedToPlay: active && scenePhase == .active
             )
+            if active {
+                viewModel.startIfNeeded()
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             viewModel.configure(
@@ -223,8 +243,11 @@ struct ClipsTabView: View {
             )
         }
         .onChange(of: appState.refreshGeneration) { _, _ in
+            guard scopedAnime != nil else { return }
             if isTabActive {
                 viewModel.restartFeed()
+            } else {
+                viewModel.clearLoadedClips()
             }
         }
         .onDisappear {
