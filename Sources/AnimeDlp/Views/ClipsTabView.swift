@@ -38,6 +38,7 @@ struct ClipsTabView: View {
     #endif
 
     @State private var commentsClip: ShortsClipDTO?
+    @State private var resnapToken: Int = 0
 
     private var scopedAnime: AnimeItem? {
         viewModel.scopedAnime
@@ -57,7 +58,6 @@ struct ClipsTabView: View {
     var body: some View {
         GeometryReader { proxy in
             let containerSize = proxy.size
-            let shouldCropToVertical = self.shouldCropToVertical(containerSize: containerSize)
             let isCompactHeight = containerSize.height < 640
 
             ZStack {
@@ -88,46 +88,73 @@ struct ClipsTabView: View {
                         .buttonStyle(GlassPillButtonStyle())
                     }
                 } else {
-                    ScrollView(.vertical, showsIndicators: false) {
-                        LazyVStack(spacing: 0) {
-                            ForEach(viewModel.clips) { clip in
-                                let slot = viewModel.playerPool.slot(for: clip)
-                                ClipCardView(
-                                    clip: clip,
-                                    slot: slot,
-                                    playerPool: viewModel.playerPool,
-                                    commentsCount: viewModel.topicMetaBySid[clip.shikimoriId]?.commentsCount,
-                                    shouldCropToVertical: shouldCropToVertical,
-                                    isCompactHeight: isCompactHeight,
-                                    isFavorite: appState.isFavorite(clip.shikimoriId),
-                                    autoAdvance: appState.settings.clipsAutoAdvance,
-                                    onLikeToggle: { viewModel.toggleLike(for: clip.clipId) },
-                                    onDoubleTapLike: { viewModel.setLike(for: clip.clipId) },
-                                    onDislikeToggle: { viewModel.toggleDislike(for: clip.clipId) },
-                                    onOpenComments: { commentsClip = clip },
-                                    onOpenAnime: {
-                                        if scopedAnime != nil {
-                                            viewModel.playerPool.pauseActive()
-                                            appState.pop()
-                                        } else {
-                                            viewModel.recordOpenAnime(for: clip)
-                                            appState.openAnimeDetails(clip.toAnimeItem())
-                                        }
-                                    },
-                                    onToggleFavorite: { appState.toggleFavorite(clip.toAnimeItem()) },
-                                    onToggleAutoAdvance: {
-                                        appState.updateClipsAutoAdvance(!appState.settings.clipsAutoAdvance)
-                                    },
-                                    onSkipClip: { viewModel.goNext() }
+                    GeometryReader { scrollGeo in
+                        let scrollSize = scrollGeo.size
+                        let shouldCropToVertical = self.shouldCropToVertical(containerSize: scrollSize)
+
+                        ScrollViewReader { scrollProxy in
+                            ScrollView(.vertical, showsIndicators: false) {
+                                LazyVStack(spacing: 0) {
+                                    ForEach(viewModel.clips) { clip in
+                                        let slot = viewModel.playerPool.slot(for: clip)
+                                        ClipCardView(
+                                            clip: clip,
+                                            slot: slot,
+                                            playerPool: viewModel.playerPool,
+                                            commentsCount: viewModel.topicMetaBySid[clip.shikimoriId]?.commentsCount,
+                                            shouldCropToVertical: shouldCropToVertical,
+                                            isCompactHeight: isCompactHeight,
+                                            isFavorite: appState.isFavorite(clip.shikimoriId),
+                                            autoAdvance: appState.settings.clipsAutoAdvance,
+                                            onLikeToggle: { viewModel.toggleLike(for: clip.clipId) },
+                                            onDoubleTapLike: { viewModel.setLike(for: clip.clipId) },
+                                            onDislikeToggle: { viewModel.toggleDislike(for: clip.clipId) },
+                                            onOpenComments: { commentsClip = clip },
+                                            onOpenAnime: {
+                                                if scopedAnime != nil {
+                                                    viewModel.playerPool.pauseActive()
+                                                    appState.pop()
+                                                } else {
+                                                    viewModel.recordOpenAnime(for: clip)
+                                                    appState.openAnimeDetails(clip.toAnimeItem())
+                                                }
+                                            },
+                                            onToggleFavorite: { appState.toggleFavorite(clip.toAnimeItem()) },
+                                            onToggleAutoAdvance: {
+                                                appState.updateClipsAutoAdvance(!appState.settings.clipsAutoAdvance)
+                                            },
+                                            onSkipClip: { viewModel.goNext() }
+                                        )
+                                        .frame(width: scrollSize.width, height: scrollSize.height)
+                                        .id(clip.clipId)
+                                    }
+                                }
+                                .scrollTargetLayout()
+                                #if os(iOS)
+                                .background(
+                                    ShortsScrollViewConfigurator(
+                                        activeIndex: viewModel.activeIndex ?? 0,
+                                        pageHeight: scrollSize.height,
+                                        resnapToken: resnapToken
+                                    )
                                 )
-                                .containerRelativeFrame([.horizontal, .vertical])
-                                .id(clip.clipId)
+                                #endif
+                            }
+                            .contentMargins(.all, 0, for: .scrollContent)
+                            .scrollTargetBehavior(.paging)
+                            .scrollPosition(id: $viewModel.activeClipId)
+                            .onChange(of: scenePhase) { _, phase in
+                                if phase == .active {
+                                    resnapToken &+= 1
+                                    snapScrollToActive(proxy: scrollProxy)
+                                }
+                            }
+                            .onChange(of: scrollSize) { _, _ in
+                                resnapToken &+= 1
+                                snapScrollToActive(proxy: scrollProxy)
                             }
                         }
-                        .scrollTargetLayout()
                     }
-                    .scrollTargetBehavior(.paging)
-                    .scrollPosition(id: $viewModel.activeClipId)
                     .ignoresSafeArea(edges: .top)
 
                     #if os(macOS)
@@ -300,6 +327,17 @@ struct ClipsTabView: View {
     }
     #endif
 
+    private func snapScrollToActive(proxy: ScrollViewProxy) {
+        guard let activeId = viewModel.activeClipId else { return }
+        Task { @MainActor in
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                proxy.scrollTo(activeId, anchor: .top)
+            }
+        }
+    }
+
     private func shouldCropToVertical(containerSize: CGSize) -> Bool {
         #if os(macOS)
         return false
@@ -357,7 +395,7 @@ private struct ClipCardView: View {
                 player: slot.player,
                 shouldCropToVertical: shouldCropToVertical
             )
-            .ignoresSafeArea()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             // Постер до первого готового кадра
             if !slot.isReady {
@@ -792,3 +830,90 @@ private struct ClipCardView: View {
         return String(format: "%d:%02d", m, s)
     }
 }
+
+#if os(iOS)
+private struct ShortsScrollViewConfigurator: UIViewRepresentable {
+    let activeIndex: Int
+    let pageHeight: CGFloat
+    let resnapToken: Int
+
+    func makeUIView(context: Context) -> ShortsScrollConfiguratorView {
+        let view = ShortsScrollConfiguratorView()
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ uiView: ShortsScrollConfiguratorView, context: Context) {
+        let shouldResnap = uiView.lastResnapToken != resnapToken
+        uiView.activeIndex = activeIndex
+        uiView.pageHeight = pageHeight
+        uiView.lastResnapToken = resnapToken
+        uiView.configureAncestorScrollView(resnap: shouldResnap)
+    }
+}
+
+private final class ShortsScrollConfiguratorView: UIView {
+    var activeIndex: Int = 0
+    var pageHeight: CGFloat = 0
+    var lastResnapToken: Int = -1
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        configureAncestorScrollView(resnap: false)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        configureAncestorScrollView(resnap: false)
+    }
+
+    private func findScrollView() -> UIScrollView? {
+        var current = superview
+        while let view = current {
+            if let sv = view as? UIScrollView {
+                return sv
+            }
+            current = view.superview
+        }
+        return nil
+    }
+
+    func configureAncestorScrollView(resnap: Bool) {
+        guard let scrollView = findScrollView() else { return }
+        if scrollView.contentInsetAdjustmentBehavior != .never {
+            scrollView.contentInsetAdjustmentBehavior = .never
+        }
+        if scrollView.contentInset != .zero {
+            scrollView.contentInset = .zero
+        }
+        if scrollView.verticalScrollIndicatorInsets != .zero {
+            scrollView.verticalScrollIndicatorInsets = .zero
+        }
+        guard resnap else { return }
+        let targetIndex = activeIndex
+        let targetPageHeight = pageHeight
+        Task { @MainActor [weak scrollView] in
+            guard let scrollView else { return }
+            if scrollView.contentInsetAdjustmentBehavior != .never {
+                scrollView.contentInsetAdjustmentBehavior = .never
+            }
+            if scrollView.contentInset != .zero {
+                scrollView.contentInset = .zero
+            }
+            guard scrollView.bounds.height > 0,
+                  targetPageHeight > 0,
+                  !scrollView.isDragging,
+                  !scrollView.isDecelerating else {
+                return
+            }
+            let maxY = max(0, scrollView.contentSize.height - scrollView.bounds.height)
+            let rawTargetY = CGFloat(max(0, targetIndex)) * targetPageHeight
+            let targetY = min(maxY, max(0, rawTargetY))
+            if abs(scrollView.contentOffset.y - targetY) > 1.0 {
+                scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: targetY), animated: false)
+            }
+        }
+    }
+}
+#endif
