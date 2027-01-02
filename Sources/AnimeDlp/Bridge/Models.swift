@@ -741,6 +741,7 @@ struct ShortsFeedbackResultDTO: Codable {
 enum AppRoute: Hashable {
     case genre(String)
     case details(AnimeItem)
+    case animeClips(item: AnimeItem, translation: TranslationOptionDTO?)
     case reviews(title: String, shikimoriId: String, shikimoriUrl: String?, score: Double?, votes: Int?)
     case download(item: AnimeItem, translationId: String, episodes: [Int], downloadDir: String)
     case player(item: AnimeItem, translation: TranslationOptionDTO, seriesCount: Int, episode: Int)

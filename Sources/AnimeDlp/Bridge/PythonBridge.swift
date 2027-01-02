@@ -803,11 +803,17 @@ final class PythonBridge: @unchecked Sendable {
 
     // MARK: - Clips (Shorts)
 
-    func createShortsSession(preferredQuality: Int = 720) async throws -> ShortsSessionInitDTO {
+    func createShortsSession(
+        preferredQuality: Int = 720,
+        rawItemJson: String? = nil,
+        translationRawJson: String? = nil
+    ) async throws -> ShortsSessionInitDTO {
         try await runAsync {
             try self.withGIL { bridge in
+                let itemArg: PythonConvertible = rawItemJson ?? Python.None
+                let trArg: PythonConvertible = translationRawJson ?? Python.None
                 let res = try bridge.create_shorts_session.throwing.dynamicallyCall(
-                    withArguments: preferredQuality
+                    withArguments: preferredQuality, itemArg, trArg
                 )
                 return try self.decodeJSON(ShortsSessionInitDTO.self, from: res)
             }

@@ -5,16 +5,41 @@ import UIKit
 
 struct ClipsTabView: View {
     let isTabActive: Bool
+    let scopedAnime: AnimeItem?
+    let scopedTranslation: TranslationOptionDTO?
 
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var themeManager: ThemeManager
     @Environment(\.scenePhase) private var scenePhase
 
-    @StateObject private var viewModel = ShortsFeedViewModel()
+    @StateObject private var viewModel: ShortsFeedViewModel
     @State private var commentsClip: ShortsClipDTO?
+
+    init(
+        isTabActive: Bool,
+        scopedAnime: AnimeItem? = nil,
+        scopedTranslation: TranslationOptionDTO? = nil
+    ) {
+        self.isTabActive = isTabActive
+        self.scopedAnime = scopedAnime
+        self.scopedTranslation = scopedTranslation
+        _viewModel = StateObject(
+            wrappedValue: ShortsFeedViewModel(
+                scopedAnime: scopedAnime,
+                scopedTranslation: scopedTranslation
+            )
+        )
+    }
 
     private var effectivelyActive: Bool {
         isTabActive && scenePhase == .active && commentsClip == nil
+    }
+
+    private var loadingText: String {
+        if let scopedAnime {
+            return "Подбираем клипы из «\(scopedAnime.title)»…"
+        }
+        return "Подбираем клипы…"
     }
 
     var body: some View {
@@ -30,7 +55,7 @@ struct ClipsTabView: View {
                         ProgressView()
                             .controlSize(.large)
                             .tint(.white)
-                        Text("Подбираем клипы…")
+                        Text(loadingText)
                             .font(.callout.weight(.medium))
                             .foregroundStyle(.white.opacity(0.85))
                     }
@@ -67,8 +92,13 @@ struct ClipsTabView: View {
                                     onDislikeToggle: { viewModel.toggleDislike(for: clip.clipId) },
                                     onOpenComments: { commentsClip = clip },
                                     onOpenAnime: {
-                                        viewModel.recordOpenAnime(for: clip)
-                                        appState.openAnimeDetails(clip.toAnimeItem())
+                                        if scopedAnime != nil {
+                                            viewModel.playerPool.pauseActive()
+                                            appState.pop()
+                                        } else {
+                                            viewModel.recordOpenAnime(for: clip)
+                                            appState.openAnimeDetails(clip.toAnimeItem())
+                                        }
                                     },
                                     onToggleFavorite: { appState.toggleFavorite(clip.toAnimeItem()) },
                                     onToggleAutoAdvance: {
@@ -190,6 +220,11 @@ struct ClipsTabView: View {
         .onChange(of: appState.refreshGeneration) { _, _ in
             if isTabActive {
                 viewModel.restartFeed()
+            }
+        }
+        .onDisappear {
+            if scopedAnime != nil {
+                viewModel.shutdown()
             }
         }
     }

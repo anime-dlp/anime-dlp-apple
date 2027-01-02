@@ -848,11 +848,21 @@ def load_shikimori_comments(
 # ---------------------------------------------------------------------------
 
 
-def create_shorts_session(preferred_quality: int = 720) -> str:
+def create_shorts_session(
+    preferred_quality: int = 720,
+    raw_item_json: str | None = None,
+    translation_raw_json: str | None = None,
+) -> str:
     from anime_dlp.core.shorts import ShortsFeedSession
 
     global _next_shorts_id
-    session = ShortsFeedSession(preferred_quality=int(preferred_quality))
+    anime_item = json.loads(raw_item_json) if raw_item_json else None
+    translation = json.loads(translation_raw_json) if translation_raw_json else None
+    session = ShortsFeedSession(
+        preferred_quality=int(preferred_quality),
+        anime_item=anime_item,
+        translation=translation,
+    )
     session.warm_up()
     with _shorts_lock:
         sid = _next_shorts_id

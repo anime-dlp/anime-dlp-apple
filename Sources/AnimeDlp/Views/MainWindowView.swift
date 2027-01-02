@@ -182,6 +182,15 @@ struct MainWindowView: View {
             && !appState.showAboutSheet
     }
 
+    private var isAnimeClipsRouteActive: Bool {
+        if case .animeClips = appState.navigationPath.last {
+            return !appState.isOnPlayerPage
+                && !appState.showSettingsSheet
+                && !appState.showAboutSheet
+        }
+        return false
+    }
+
     private func tabRootContainer(for tab: HomeTab) -> some View {
         let base = tabContent(for: tab)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -282,6 +291,17 @@ struct MainWindowView: View {
                 )
             }
             .iosTopBarScrim(windowBackground: themeManager.colors.windowBackground)
+
+        case .animeClips(let item, let translation):
+            ClipsTabView(
+                isTabActive: isAnimeClipsRouteActive,
+                scopedAnime: item,
+                scopedTranslation: translation
+            )
+            .hideTabBarInPlayer()
+            #if os(iOS)
+            .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
+            #endif
 
         case .reviews(let title, let shikimoriId, let shikimoriUrl, let score, let votes):
             ReviewsPageView(

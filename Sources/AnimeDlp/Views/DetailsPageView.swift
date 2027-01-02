@@ -232,8 +232,11 @@ struct DetailsPageView: View {
                 }
                 .padding(.top, 2)
 
-                HStack(spacing: 12) {
-                    playbackActionButtons(d, fullWidth: true)
+                VStack(spacing: 10) {
+                    HStack(spacing: 12) {
+                        playbackActionButtons(d, fullWidth: true, includeClips: false)
+                    }
+                    clipsActionButton(d, fullWidth: true)
                 }
                 .padding(.top, 4)
             } else {
@@ -709,9 +712,26 @@ struct DetailsPageView: View {
     }
 
     @ViewBuilder
-    private func playbackActionButtons(_ d: AnimeDetailsDTO, fullWidth: Bool) -> some View {
+    private func clipsActionButton(_ d: AnimeDetailsDTO, fullWidth: Bool) -> some View {
+        Button {
+            openAnimeClips(d)
+        } label: {
+            Label("Клипы", systemImage: "play.square.stack")
+                .lineLimit(1)
+        }
+        .buttonStyle(GlassPillButtonStyle(fullWidth: fullWidth))
+        .disabled(d.translations.isEmpty)
+        .help("Смотреть бесконечную ленту клипов по этому аниме")
+    }
+
+    @ViewBuilder
+    private func playbackActionButtons(_ d: AnimeDetailsDTO, fullWidth: Bool, includeClips: Bool = true) -> some View {
         let nextEp = nextPlayEpisode(d)
         let playTooltip = d.isMovie ? "Воспроизвести фильм" : "Воспроизвести (серия \(nextEp))"
+
+        if includeClips {
+            clipsActionButton(d, fullWidth: fullWidth)
+        }
 
         Button {
             playEpisode(d, episode: nextEp)
@@ -790,6 +810,23 @@ struct DetailsPageView: View {
         enrichedDetails.watchState = watchState
         let item = enrichedDetails.toEnrichedAnimeItem(fallback: initialItem)
         appState.toggleFavorite(item)
+    }
+
+    private func openAnimeClips(_ d: AnimeDetailsDTO) {
+        guard let t = currentTranslation(d) else {
+            appState.showToast("Выберите озвучку")
+            return
+        }
+        Task {
+            await PythonBridge.shared.saveSelectedTranslation(
+                shikimoriId: d.shikimoriId,
+                translationRawJson: t.rawJson
+            )
+        }
+        var enrichedDetails = d
+        enrichedDetails.watchState = watchState
+        let enrichedItem = enrichedDetails.toEnrichedAnimeItem(fallback: initialItem)
+        appState.push(.animeClips(item: enrichedItem, translation: t))
     }
 
     private func playEpisode(_ d: AnimeDetailsDTO, episode: Int) {

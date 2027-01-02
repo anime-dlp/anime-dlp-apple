@@ -197,8 +197,9 @@ class AppleBridgeTests(unittest.TestCase):
         fake_session.next_batch.return_value = [{"clip_id": "c1", "shikimori_id": "16498"}]
         fake_session.record_feedback.return_value = {"ok": True, "reaction": "like"}
 
-        with patch("anime_dlp.core.shorts.ShortsFeedSession", return_value=fake_session):
+        with patch("anime_dlp.core.shorts.ShortsFeedSession", return_value=fake_session) as mock_cls:
             init = json.loads(macos_bridge.create_shorts_session(720))
+            mock_cls.assert_called_with(preferred_quality=720, anime_item=None, translation=None)
             fake_session.warm_up.assert_called_once()
             sid = init["session_id"]
             batch = json.loads(macos_bridge.next_shorts_batch(sid, 1, 360))
@@ -209,6 +210,18 @@ class AppleBridgeTests(unittest.TestCase):
             self.assertEqual(fb["reaction"], "like")
             macos_bridge.close_shorts_session(sid)
             fake_session.close.assert_called_once()
+
+            raw_item = {"shikimori_id": "5114", "title": "FMAB"}
+            tr = {"id": "610", "name": "AniLibria", "type": "Озвучка"}
+            scoped_init = json.loads(
+                macos_bridge.create_shorts_session(
+                    720,
+                    json.dumps(raw_item, ensure_ascii=False),
+                    json.dumps(tr, ensure_ascii=False),
+                )
+            )
+            mock_cls.assert_called_with(preferred_quality=720, anime_item=raw_item, translation=tr)
+            macos_bridge.close_shorts_session(scoped_init["session_id"])
 
         fake_comments = {
             "topic_id": 88387,

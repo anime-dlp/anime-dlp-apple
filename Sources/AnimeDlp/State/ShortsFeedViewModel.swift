@@ -13,6 +13,8 @@ final class ShortsFeedViewModel: ObservableObject {
     @Published private(set) var topicMetaBySid: [String: ShikimoriTopicMetaDTO] = [:]
 
     let playerPool = ShortsPlayerPool()
+    let scopedAnime: AnimeItem?
+    let scopedTranslation: TranslationOptionDTO?
 
     private let targetBufferAhead: Int = 4
     private let highQuality: Int = 720
@@ -27,7 +29,9 @@ final class ShortsFeedViewModel: ObservableObject {
     private var fetchedTopicMetaSids: Set<String> = []
     private var feedbackSentForClip: Set<String> = []
 
-    init() {
+    init(scopedAnime: AnimeItem? = nil, scopedTranslation: TranslationOptionDTO? = nil) {
+        self.scopedAnime = scopedAnime
+        self.scopedTranslation = scopedTranslation
         playerPool.onClipEnded = { [weak self] clipId in
             self?.handleClipEnded(clipId: clipId)
         }
@@ -113,7 +117,9 @@ final class ShortsFeedViewModel: ObservableObject {
             }
             do {
                 let initDTO = try await PythonBridge.shared.createShortsSession(
-                    preferredQuality: highQuality
+                    preferredQuality: highQuality,
+                    rawItemJson: scopedAnime?.rawItemJson,
+                    translationRawJson: scopedTranslation?.rawJson
                 )
                 guard gen == self.loadGeneration else {
                     await PythonBridge.shared.closeShortsSession(sessionId: initDTO.sessionId)
@@ -329,7 +335,7 @@ final class ShortsFeedViewModel: ObservableObject {
                let idx = self.clips.firstIndex(where: { $0.clipId == clipId }) {
                 self.clips[idx].reaction = result.reaction
             }
-            if refillTail, let actIdx = self.activeIndex {
+            if refillTail, scopedAnime == nil, let actIdx = self.activeIndex {
                 self.refillTask?.cancel()
                 self.refillTask = nil
                 let keepUntil = min(self.clips.count, actIdx + 2)
