@@ -11,6 +11,7 @@ final class ShortsPlayerNSView: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.backgroundColor = NSColor.black.cgColor
+        layer?.masksToBounds = true
         playerLayer.backgroundColor = NSColor.black.cgColor
         playerLayer.videoGravity = .resizeAspect
         layer?.addSublayer(playerLayer)
@@ -64,7 +65,9 @@ final class ShortsPlayerUIView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .black
+        clipsToBounds = true
         playerLayer.backgroundColor = UIColor.black.cgColor
+        playerLayer.masksToBounds = true
         playerLayer.videoGravity = .resizeAspect
     }
 

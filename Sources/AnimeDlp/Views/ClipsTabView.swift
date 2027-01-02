@@ -11,6 +11,9 @@ struct ClipsTabView: View {
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var themeManager: ThemeManager
     @Environment(\.scenePhase) private var scenePhase
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
 
     @StateObject private var viewModel: ShortsFeedViewModel
     @State private var commentsClip: ShortsClipDTO?
@@ -45,7 +48,7 @@ struct ClipsTabView: View {
     var body: some View {
         GeometryReader { proxy in
             let containerSize = proxy.size
-            let shouldCropToVertical = Self.shouldCropToVertical(containerSize: containerSize)
+            let shouldCropToVertical = self.shouldCropToVertical(containerSize: containerSize)
 
             ZStack {
                 Color.black.ignoresSafeArea()
@@ -271,11 +274,12 @@ struct ClipsTabView: View {
     }
     #endif
 
-    private static func shouldCropToVertical(containerSize: CGSize) -> Bool {
+    private func shouldCropToVertical(containerSize: CGSize) -> Bool {
         #if os(macOS)
         return false
         #else
-        return UIDevice.current.userInterfaceIdiom == .phone && containerSize.height > containerSize.width
+        let isMobileWidth = (horizontalSizeClass == .compact || containerSize.width < 560)
+        return isMobileWidth && containerSize.height > containerSize.width
         #endif
     }
 }
@@ -653,10 +657,12 @@ private struct ClipCardView: View {
                         .background(Capsule().fill(Color.green.opacity(0.72)))
                 }
 
-                ForEach(clip.genres.prefix(3), id: \.self) { genre in
+                ForEach(clip.genres.prefix(shouldCropToVertical ? 2 : 3), id: \.self) { genre in
                     Text(genre)
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(.white.opacity(0.92))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
                         .background(Capsule().fill(.white.opacity(0.18)))
@@ -666,6 +672,7 @@ private struct ClipCardView: View {
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.white.opacity(0.72))
                     .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
         }
         .frame(maxWidth: 520, alignment: .leading)
